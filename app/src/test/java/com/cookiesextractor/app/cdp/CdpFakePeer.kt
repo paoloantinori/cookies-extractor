@@ -135,7 +135,7 @@ fun writtenFrames(peer: FakeCdpPeer, index: Int): List<WsFrames.Frame> {
     val frames = mutableListOf<WsFrames.Frame>()
     while (true) {
         val frame = try {
-            WsFrames.readServerFrame(stream)
+            WsFrames.readServerFrame(stream, WsFrames.DEFAULT_MAX_PAYLOAD)
         } catch (e: java.io.EOFException) {
             break
         }

@@ -40,6 +40,22 @@ class LocalAdbConnectorTest {
     }
 
     @Test
+    fun connectPinWriteFailureClosesTransportAndReportsStorage() {
+        val transport = FakeTransport().apply {
+            connectAutoResult = true
+            peerIdAfterConnect = "b51d20e6"
+        }
+        val store = FakeStore().apply {
+            stored = LocalAdbIdentity(ByteArray(0), "")
+            storePinThrows = true
+        }
+        val states = mutableListOf<LocalAdbState>()
+        connector(transport, store, states).connect()
+        assertEquals(LocalAdbFailure.Storage, (states.last() as LocalAdbState.Failed).reason)
+        assertEquals(1, transport.disconnectCount)
+    }
+
+    @Test
     fun successfulPairPinsPeerButIsNotConnected() {
         val transport = FakeTransport()
         val store = FakeStore()

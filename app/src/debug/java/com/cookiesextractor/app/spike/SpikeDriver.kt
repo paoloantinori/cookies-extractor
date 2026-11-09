@@ -74,6 +74,10 @@ object SpikeDriver {
         ACTION_CLEANUP, ACTION_DRIVER_RUN, ACTION_PROD_STACK,
     )
 
+    /** Engine steps can wait 60s+: the broadcast receiver refuses them (the
+     * goAsync window is ~10s) and names the service surface instead. */
+    val ENGINE_ACTIONS = setOf(ACTION_ENGINE_PAIR, ACTION_ENGINE_CONNECT, ACTION_ENGINE_FORGET)
+
     /** Runs one action and returns the sanitized report line. Never throws. */
     fun dispatch(context: Context, action: String, args: DriverArgs): String = try {
         val (port, code, url, targetId) = args

@@ -16,7 +16,7 @@ class WsFramesTest {
 
     private fun roundtrip(text: String): WsFrames.Frame {
         val frame = WsFrames.encodeClientText(text.toByteArray(Charsets.UTF_8))
-        return WsFrames.readServerFrame(ByteArrayInputStream(frame))
+        return WsFrames.readServerFrame(ByteArrayInputStream(frame), WsFrames.DEFAULT_MAX_PAYLOAD)
     }
 
     @Test
@@ -50,6 +50,7 @@ class WsFramesTest {
         val reader = WsFrames.MessageReader(
             ByteArrayInputStream(first + second),
             ByteArrayOutputStream(),
+            WsFrames.DEFAULT_MAX_PAYLOAD,
         )
         assertEquals("partial-done", reader.nextMessage())
     }
@@ -60,6 +61,7 @@ class WsFramesTest {
         val reader = WsFrames.MessageReader(
             ByteArrayInputStream(close),
             ByteArrayOutputStream(),
+            WsFrames.DEFAULT_MAX_PAYLOAD,
         )
         assertEquals(null, reader.nextMessage())
     }
@@ -69,11 +71,28 @@ class WsFramesTest {
         val ping = serverFrame(WsFrames.OP_PING, fin = true, "pingdata")
         val close = serverFrame(WsFrames.OP_CLOSE, fin = true, "")
         val replies = ByteArrayOutputStream()
-        val reader = WsFrames.MessageReader(ByteArrayInputStream(ping + close), replies)
+        val reader = WsFrames.MessageReader(ByteArrayInputStream(ping + close), replies, WsFrames.DEFAULT_MAX_PAYLOAD)
         assertEquals(null, reader.nextMessage()) // session ends at the close frame
-        val pong = WsFrames.readServerFrame(ByteArrayInputStream(replies.toByteArray()))
+        val pong = WsFrames.readServerFrame(ByteArrayInputStream(replies.toByteArray()), WsFrames.DEFAULT_MAX_PAYLOAD)
         assertEquals(WsFrames.OP_PONG, pong.opcode)
         assertArrayEquals("pingdata".toByteArray(Charsets.UTF_8), pong.payload)
+    }
+
+    @Test
+    fun claimedLengthOverTheBoundFailsBeforeAllocating() {
+        // 64-bit claimed length of 2^32 bytes with a tight bound: FrameTooLarge
+        // must fire before any allocation attempt
+        val lie = byteArrayOf(
+            (0x81).toByte(), 127,
+            0, 0, 0, 1, 0, 0, 0, 0,
+        )
+        try {
+            WsFrames.readServerFrame(ByteArrayInputStream(lie), 1024)
+            throw AssertionError("expected FrameTooLarge")
+        } catch (e: WsFrames.FrameTooLarge) {
+            assertEquals(4_294_967_296L, e.claimedBytes)
+            assertEquals(1024, e.limitBytes)
+        }
     }
 
     /** Builds an unmasked server-style frame the way Chrome sends them. */

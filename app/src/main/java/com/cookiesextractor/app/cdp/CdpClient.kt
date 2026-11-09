@@ -162,8 +162,13 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
      * event subscription surface here.
      */
     fun command(wsPath: String, method: String, params: JSONObject? = null): JSONObject {
+        // the sink of every gated path: the full request-line safety re-checked
+        // here so no caller can smuggle a malformed path past the descriptor gate
         if (!wsPath.startsWith(DEVTOOLS_PREFIX)) {
             throw CdpClientException(CdpFailure.UntrustedEndpoint(UntrustedReason.NON_DEVTOOLS_PATH))
+        }
+        if (!SAFE_WS_PATH.matches(wsPath)) {
+            throw CdpClientException(CdpFailure.UntrustedEndpoint(UntrustedReason.MALFORMED_URL))
         }
         val id = ++nextId
         return exchange { raw, watchdog ->
@@ -294,55 +299,26 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
     }
 
     /**
-     * WsFrames.readServerFrame allocates from the frame's claimed length before
-     * proving the payload bytes exist, so every frame header is walked once
-     * against maxMessageBytes before the reader runs: this pre-scan is the only
-     * place the per-message bound can bite, and it turns a bogus giant length
-     * into MessageTooLarge instead of a 2 GiB allocation.
-     */
-    private fun enforceFrameBudget(bytes: ByteArray) {
-        var i = 0
-        while (i + 1 < bytes.size) {
-            val maskAndLen = bytes[i + 1].toInt() and 0xFF
-            var length = (maskAndLen and 0x7F).toLong()
-            i += 2
-            if (length == 126L) {
-                if (i + 2 > bytes.size) return
-                length = ((bytes[i].toLong() and 0xFF) shl 8) or (bytes[i + 1].toLong() and 0xFF)
-                i += 2
-            } else if (length == 127L) {
-                if (i + 8 > bytes.size) return
-                length = 0
-                repeat(8) { offset -> length = (length shl 8) or (bytes[i + offset].toLong() and 0xFF) }
-                i += 8
-            }
-            if (maskAndLen and 0x80 != 0) i += 4
-            if (length > config.maxMessageBytes) {
-                throw CdpClientException(CdpFailure.MessageTooLarge(length, config.maxMessageBytes))
-            }
-            i += length.toInt()
-        }
-    }
-
-    /**
      * Offline parse for the matched id. [aborted] says the drain ended on the
      * watchdog or a stream error instead of EOF: a complete matched answer in
      * the buffer still succeeds (the budget bought the answer, only the peer's
      * close did not arrive), while an incomplete one means the budget ran out
      * before the response did, which is the DrainTimeout cause. EOF-ended
-     * drains keep the close-vs-mid-frame vocabulary.
+     * drains keep the close-vs-mid-frame vocabulary. The codec enforces the
+     * per-frame bound itself (WsFrames.FrameTooLarge before any allocation).
      */
     private fun parseMatchedResponse(bytes: ByteArray, id: Int, aborted: Boolean): JSONObject {
         if (bytes.isEmpty()) throw CdpClientException(
             if (aborted) CdpFailure.DrainTimeout(config.drainTimeoutMs) else CdpFailure.ClosedBeforeResponse,
         )
-        enforceFrameBudget(bytes)
         // offline parse after the drain end: a ping in the buffer gets its pong
         // written to a dead sink, the stream is already unresponsive by construction
-        val reader = WsFrames.MessageReader(ByteArrayInputStream(bytes), ByteArrayOutputStream())
+        val reader = WsFrames.MessageReader(ByteArrayInputStream(bytes), ByteArrayOutputStream(), config.maxMessageBytes)
         while (true) {
             val text = try {
                 reader.nextMessage()
+            } catch (e: WsFrames.FrameTooLarge) {
+                throw CdpClientException(CdpFailure.MessageTooLarge(e.claimedBytes, e.limitBytes))
             } catch (e: EOFException) {
                 throw CdpClientException(
                     if (aborted) CdpFailure.DrainTimeout(config.drainTimeoutMs) else CdpFailure.MidFrameEof(bytes.size),
@@ -406,16 +382,18 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
 
     /** The one descriptor gate: nothing but a loopback devtools/ endpoint is
      * ever usable, whatever the descriptor says (doc-1: the descriptor does not
-     * authorize arbitrary connections). */
+     * authorize arbitrary connections). The path must also match the strict
+     * DevTools charset: the wsPath is interpolated into the request line, so a
+     * descriptor carrying control characters or spaces must never reach it. */
     private fun untrustedReasonOf(wsUrl: String): UntrustedReason? {
         if (wsUrl.isEmpty()) return UntrustedReason.MISSING_URL
         if (!wsUrl.startsWith("ws://")) return UntrustedReason.MALFORMED_URL
         val afterScheme = wsUrl.removePrefix("ws://")
         val authority = afterScheme.substringBefore('/')
         if (authority.isEmpty()) return UntrustedReason.MALFORMED_URL
-        if (!afterScheme.substringAfter('/', "").startsWith(DEVTOOLS_PREFIX)) {
-            return UntrustedReason.NON_DEVTOOLS_PATH
-        }
+        val path = afterScheme.substringAfter('/', "")
+        if (!path.startsWith(DEVTOOLS_PREFIX)) return UntrustedReason.NON_DEVTOOLS_PATH
+        if (!SAFE_WS_PATH.matches(path)) return UntrustedReason.MALFORMED_URL
         val host = (
             if (authority.startsWith("[")) authority.substringAfter('[').substringBefore(']')
             else authority.substringBefore(':')
@@ -460,10 +438,17 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
         const val MAX_ERROR_CHARS = 160
         const val HEADER_TERMINATOR = 0x0D0A0D0A.toInt()
 
+        /** DevTools ws paths are devtools/<kind>/<hex id>: nothing else may ride
+         * in the request line (no spaces, no control characters). */
+        val SAFE_WS_PATH = Regex("devtools/[A-Za-z0-9/_-]*")
+
         /** Every peer-driven allocation is byte-bounded besides time-bounded; a
          * DevTools response head is sub-KiB, so this cap is generous. */
         const val MAX_HEADER_BYTES = 16 * 1024
-        val CONTENT_LENGTH = Regex("(?i)content-length:\\s*(\\d+)")
+
+        /** Anchored per line: a substring match would let X-Content-Length or
+         * similar header names drive the body read. */
+        val CONTENT_LENGTH = Regex("(?im)^content-length:\\s*(\\d+)")
         const val BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
         val random = SecureRandom()
     }

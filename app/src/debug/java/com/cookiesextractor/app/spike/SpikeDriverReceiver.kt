@@ -21,6 +21,16 @@ class SpikeDriverReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
+        if (action in SpikeDriver.ENGINE_ACTIONS) {
+            // engineCheck can wait 60s+ (pairAuto cycles hosts at 15s each): the
+            // ~10s goAsync window would ANR; refuse with the right surface named
+            Log.i(
+                SpikeDriver.TAG,
+                "$action -> engine actions outlast the goAsync window; use " +
+                    "am start-foreground-service -n com.cookiesextractor.app.spike/.SpikeDriverService -a $action",
+            )
+            return
+        }
         val result = goAsync()
         SpikeDriverExec.execute {
             val line = SpikeDriver.dispatch(context, action, SpikeDriver.argsFrom(intent))

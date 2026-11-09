@@ -130,7 +130,8 @@ class SpikeOps(private val context: Context) {
         val tab = newTabPage()
         val cookies = readCookiesFor(tab.wsPath, url)
         val httpOnlyCount = (0 until cookies.length()).count { cookies.getJSONObject(it).optBoolean("httpOnly") }
-        return "readCookies[$url]: count=${cookies.length()} httpOnly=$httpOnlyCount [${summarizeCookies(cookies)}]"
+        // origin only in the log line: the query can carry OAuth codes (COK-19)
+        return "readCookies[${url.substringBefore('?')}]: count=${cookies.length()} httpOnly=$httpOnlyCount [${summarizeCookies(cookies)}]"
     }
 
     fun httpsProbe(): String {

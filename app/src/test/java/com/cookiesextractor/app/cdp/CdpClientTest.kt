@@ -285,6 +285,34 @@ class CdpClientTest {
     }
 
     @Test
+    fun controlCharactersInTheDescriptorPathAreMalformedNeverInterpolated() {
+        // the wsPath rides in the HTTP request line: a CRLF inside it would
+        // split the handshake into a second smuggled request
+        val peer = FakeCdpPeer().apply {
+            scripts += httpExchangeBytes(
+                200, "OK",
+                versionJson("ws://127.0.0.1/devtools/page/X\r\nHost: evil\r\n\r\nGET /json/list"),
+            )
+        }
+        val failure = assertFailsWithCdp { client(peer).browserWebSocketPath() }.failure
+        assertEquals(CdpFailure.UntrustedEndpoint(UntrustedReason.MALFORMED_URL), failure)
+    }
+
+    @Test
+    fun xContentLengthHeaderDoesNotDriveTheBodyRead() {
+        val body = "{}"
+        val response = ("HTTP/1.1 200 OK\r\n" +
+            "X-Content-Length: 100\r\n" +
+            "Content-Length: ${body.length}\r\n" +
+            "\r\n$body").toByteArray(Charsets.UTF_8)
+        val peer = FakeCdpPeer().apply { scripts += response }
+        // the authoritative header governs: the 2-byte body parses at once and
+        // the empty ws URL surfaces, instead of blocking on 100 promised bytes
+        val failure = assertFailsWithCdp { client(peer).browserWebSocketPath() }.failure
+        assertEquals(CdpFailure.UntrustedEndpoint(UntrustedReason.MISSING_URL), failure)
+    }
+
+    @Test
     fun discoveryFailureStatusIsTyped() {
         val peer = FakeCdpPeer().apply { scripts += httpExchangeBytes(500, "Server Error", "") }
         val failure = assertFailsWithCdp { client(peer).listTargets() }.failure

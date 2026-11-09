@@ -69,7 +69,7 @@ object LoopbackDevToolsServer {
                 // included), so this oracle cannot drift from the wire format.
                 var frames = 0
                 while (frames < 8) {
-                    val frame = WsFrames.readServerFrame(input)
+                    val frame = WsFrames.readServerFrame(input, WsFrames.DEFAULT_MAX_PAYLOAD)
                     if (!frame.fin || frame.opcode != WsFrames.OP_TEXT) {
                         throw IllegalStateException("non-text or partial frame from client: opcode=${frame.opcode} fin=${frame.fin}")
                     }

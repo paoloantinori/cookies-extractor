@@ -11,9 +11,9 @@ import java.security.SecureRandom
  * No compression, no binary payloads; CDP needs none of those. Kept from the
  * COK-48.1 spike as the production codec: the transport is an ADB byte stream
  * with no socket layer for a library to sit on, and the codec is pinned by its
- * suite plus three on-device rounds. Claimed frame lengths are peer-controlled
- * and allocated before their payload is proven, so the caller (CdpClient)
- * pre-scans every header against its message budget before reading here.
+ * suite plus three on-device rounds. Claimed frame lengths are peer-controlled,
+ * so every reader carries its payload bound into the codec itself: a bogus
+ * giant length fails as FrameTooLarge before any allocation.
  */
 object WsFrames {
 
@@ -74,11 +74,25 @@ object WsFrames {
     /** One decoded server frame. */
     data class Frame(val opcode: Int, val fin: Boolean, val payload: ByteArray)
 
+    /** A frame header claimed more payload than the reader's bound allows:
+     *  thrown before any allocation, so a bogus claimed length cannot become
+     *  an OutOfMemoryError or a wrapped-negative ByteArray size. */
+    class FrameTooLarge(val claimedBytes: Long, val limitBytes: Int) :
+        Exception("frame claims $claimedBytes bytes over bound $limitBytes")
+
+    /** Bound for readers without a tighter policy of their own (the spike's
+     *  Chrome reads, loopback tests, wire captures): 4 MiB matches the spike's
+     *  drain cap and dwarfs every measured CDP answer. */
+    const val DEFAULT_MAX_PAYLOAD = 4 * 1024 * 1024
+
     /**
      * Reads a single server frame (unmasked). Blocks until a full frame is
-     * available; throws [java.io.EOFException] when the stream ends first.
+     * available; throws [java.io.EOFException] when the stream ends first and
+     * [FrameTooLarge] when the header claims more than [maxPayloadBytes],
+     * BEFORE allocating. The bound lives here, at the allocation it protects:
+     * no caller has to remember a pre-scan.
      */
-    fun readServerFrame(input: InputStream): Frame {
+    fun readServerFrame(input: InputStream, maxPayloadBytes: Int): Frame {
         val b0 = input.readOrEof()
         val b1 = input.readOrEof()
         val fin = (b0 and 0x80) != 0
@@ -91,6 +105,7 @@ object WsFrames {
             length = 0
             repeat(8) { length = (length shl 8) or input.readOrEof().toLong() }
         }
+        if (length > maxPayloadBytes) throw FrameTooLarge(length, maxPayloadBytes)
         val mask = if (masked) ByteArray(4).also { input.readFully(it) } else null
         val payload = ByteArray(length.toInt())
         input.readFully(payload)
@@ -120,12 +135,19 @@ object WsFrames {
     /**
      * Assembles complete server text messages from a frame source, answering
      * pings transparently on [output]; returns null after a close frame.
+     * [maxPayloadBytes] is the per-frame bound [readServerFrame] enforces.
      */
-    class MessageReader(private val input: InputStream, private val output: OutputStream) {
+    class MessageReader(
+        private val input: InputStream,
+        private val output: OutputStream,
+        maxPayloadBytes: Int,
+    ) {
+        private val maxPayloadBytes = maxPayloadBytes
+
         fun nextMessage(): String? {
             val assembled = ByteArrayOutputStream()
             while (true) {
-                val frame = readServerFrame(input)
+                val frame = readServerFrame(input, maxPayloadBytes)
                 when (frame.opcode) {
                     OP_CLOSE -> return null
                     OP_PING -> output.write(encodeClientPong(frame.payload))

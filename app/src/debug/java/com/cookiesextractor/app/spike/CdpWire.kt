@@ -107,8 +107,12 @@ object CdpWire {
             ?: throw CdpException("empty devtools response")
         val status = statusLine.split(" ").getOrNull(1)?.toIntOrNull()
             ?: throw CdpException("unparseable devtools status line")
-        val contentLength = Regex("(?i)content-length:\\s*(\\d+)")
+        val contentLength = Regex("(?im)^content-length:\\s*(\\d+)")
             .find(headerText)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        // same bound discipline as the production client: a peer-declared length
+        // is checked before the allocation, and OutOfMemoryError escapes every
+        // typed catch here
+        if (contentLength > 4_000_000) throw CdpException("devtools body length $contentLength exceeds cap")
         val body = ByteArray(contentLength)
         var offset = 0
         while (offset < contentLength) {
@@ -165,7 +169,7 @@ object CdpWire {
     class Session(stream: AdbStream, wsPath: String) {
         private val input: InputStream = stream.openInputStream()
         private val output: OutputStream = stream.openOutputStream()
-        private val reader = WsFrames.MessageReader(input, output)
+        private val reader = WsFrames.MessageReader(input, output, WsFrames.DEFAULT_MAX_PAYLOAD)
         private val pending = ArrayDeque<String>()
         private var lastWriteAt = 0L
 
@@ -304,7 +308,7 @@ object CdpWire {
                 // watchdog or peer close mid-drain: parse whatever landed
             }
             val frames = java.io.ByteArrayInputStream(buffer.toByteArray())
-            val reader = WsFrames.MessageReader(frames, java.io.ByteArrayOutputStream())
+            val reader = WsFrames.MessageReader(frames, java.io.ByteArrayOutputStream(), WsFrames.DEFAULT_MAX_PAYLOAD)
             while (true) {
                 val text = try {
                     reader.nextMessage()

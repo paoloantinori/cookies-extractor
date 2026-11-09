@@ -24,6 +24,11 @@ class LocalAdbConnector(
     private val stateChanges = AtomicLong(0)
     @Volatile private var current: LocalAdbState = LocalAdbState.Idle
 
+    /** Serializes the generation check with the state write (and the
+     * increment with the immediate publication), so a cancel or reject racing
+     * an in-flight publication can never be overwritten by the stale op. */
+    private val publishLock = Any()
+
     fun state(): LocalAdbState = current
 
     /** User-initiated pairing (AC2): argument validation happens before any I/O. */
@@ -92,7 +97,17 @@ class LocalAdbConnector(
                         publish(myGeneration, LocalAdbState.Failed(LocalAdbFailure.PeerChanged(pin, peerId)))
                         return@submit
                     }
-                    if (pin == null) identityStore.storePeerPin(peerId)
+                    if (pin == null) {
+                        try {
+                            identityStore.storePeerPin(peerId)
+                        } catch (e: Exception) {
+                            // pair()'s Storage cause, and the established TLS
+                            // connection must not stay open under a failed state
+                            transport.disconnect()
+                            publish(myGeneration, LocalAdbState.Failed(LocalAdbFailure.Storage))
+                            return@submit
+                        }
+                    }
                     publish(myGeneration, LocalAdbState.Connected("mdns", peerId))
                 }
             }
@@ -118,9 +133,11 @@ class LocalAdbConnector(
 
     /** Cancels the in-flight operation from any thread: closes transport resources. */
     fun cancel() {
-        generation.incrementAndGet()
+        synchronized(publishLock) {
+            generation.incrementAndGet()
+            publishNow(LocalAdbState.Disconnected)
+        }
         transport.disconnect()
-        publishNow(LocalAdbState.Disconnected)
     }
 
     fun isReady(): Boolean = current is LocalAdbState.Connected
@@ -131,8 +148,10 @@ class LocalAdbConnector(
 
     /** A fast rejection must supersede any still-in-flight older operation. */
     private fun reject(state: LocalAdbState) {
-        generation.incrementAndGet()
-        publishNow(state)
+        synchronized(publishLock) {
+            generation.incrementAndGet()
+            publishNow(state)
+        }
     }
 
     private fun submit(block: (Long) -> Unit) {
@@ -153,16 +172,22 @@ class LocalAdbConnector(
         }
     }
 
-    /** A publication applies only while its operation is still the latest one. */
+    /** A publication applies only while its operation is still the latest one:
+     *  check and write under one lock, or a racing cancel/reject could land
+     *  between them and be overwritten by this stale publication. */
     private fun publish(atGeneration: Long, state: LocalAdbState) {
-        if (generation.get() != atGeneration) return
-        publishNow(state)
+        synchronized(publishLock) {
+            if (generation.get() != atGeneration) return
+            publishNow(state)
+        }
     }
 
     private fun publishNow(state: LocalAdbState) {
-        stateChanges.incrementAndGet()
-        current = state
-        listener(state)
+        synchronized(publishLock) {
+            stateChanges.incrementAndGet()
+            current = state
+            listener(state)
+        }
     }
 
     private fun transportFailure(e: Exception?): LocalAdbFailure.Transport =
