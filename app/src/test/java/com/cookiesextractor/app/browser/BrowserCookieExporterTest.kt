@@ -40,20 +40,20 @@ class BrowserCookieExporterTest {
         .put("expires", expires)
         .apply(configure)
 
-    private fun answer(vararg cookies: JSONObject): String =
-        JSONArray().apply { cookies.forEach { put(it) } }.toString()
+    private fun answer(vararg cookies: JSONObject): JSONArray =
+        JSONArray().apply { cookies.forEach { put(it) } }
 
     private fun exported(
         pageUrl: String = page,
         extras: List<String> = emptyList(),
-        json: String,
+        json: JSONArray,
     ): ExportResult.Exported =
         BrowserCookieExporter.export(pageUrl, extras, json) as ExportResult.Exported
 
     private fun refused(
         pageUrl: String = page,
         extras: List<String> = emptyList(),
-        json: String,
+        json: JSONArray,
     ): ExportRefusal =
         (BrowserCookieExporter.export(pageUrl, extras, json) as ExportResult.Refused).reason
 
@@ -232,6 +232,16 @@ class BrowserCookieExporterTest {
     }
 
     @Test
+    fun domainCaseOnlyDifferenceCollidesAsAmbiguous() {
+        // domainMatches compares lowercased, so the collision key must too:
+        // same name and domain modulo case refuse instead of shipping twice
+        assertEquals(
+            ExportRefusal.AmbiguousProjection(2),
+            refused(json = answer(cookieJson(value = "v1"), cookieJson(value = "v2", domain = ".Example.com"))),
+        )
+    }
+
+    @Test
     fun sameNameDomainDifferentPathRefused() {
         assertEquals(
             ExportRefusal.AmbiguousProjection(2),
@@ -298,9 +308,8 @@ class BrowserCookieExporterTest {
     // ---- malformed and empty answers ----
 
     @Test
-    fun objectInsteadOfArrayIsMalformed() {
-        assertTrue(refused(json = "{}") is ExportRefusal.MalformedAnswer)
-        assertTrue(refused(json = "not json") is ExportRefusal.MalformedAnswer)
+    fun entryThatIsNotAnObjectIsMalformed() {
+        assertTrue(refused(json = JSONArray().put("not an object")) is ExportRefusal.MalformedAnswer)
     }
 
     @Test
@@ -313,13 +322,23 @@ class BrowserCookieExporterTest {
     fun emptyAnswerRefusesWithNoCookies() {
         assertEquals(
             ExportRefusal.NoCookies(2),
-            refused(extras = listOf("https://accounts.google.com/"), json = "[]"),
+            refused(extras = listOf("https://accounts.google.com/"), json = JSONArray()),
         )
     }
 
     @Test
     fun expiresNullIsAccepted() {
         exported(json = answer(cookieJson(expires = JSONObject.NULL)))
+    }
+
+    @Test
+    fun emptyValueExportsAndFlatTextRendersBareName() {
+        // RFC 6265 allows an empty cookie value and Chrome flag cookies arrive so
+        val result = exported(json = answer(cookieJson(name = "flag", value = "")))
+        assertEquals(1, result.structuredCookieCount)
+        assertEquals(1, result.flatCookieCount)
+        assertEquals("flag=", result.flatText)
+        assertTrue(result.structuredJson.contains("\"value\":\"\""))
     }
 
     // ---- refusal hygiene ----

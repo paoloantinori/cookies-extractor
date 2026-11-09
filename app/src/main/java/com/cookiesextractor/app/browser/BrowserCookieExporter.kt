@@ -6,6 +6,12 @@ import java.net.URISyntaxException
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Rejection of a candidate url (navigation or authorized list) by the http(s) gate, before any exchange. */
+sealed interface UrlRejection {
+    object Malformed : UrlRejection
+    data class SchemeNotAllowed(val scheme: String?) : UrlRejection
+}
+
 /** Outcome of validating the authorized URL list: the page URL first, then the extras. */
 sealed interface UrlAuthorization {
     data class Authorized(val urls: List<String>) : UrlAuthorization
@@ -77,7 +83,10 @@ object BrowserCookieExporter {
 
     /** The CDP cookie fields the validation and projection need (schema-required
      * ones always present in real answers; expires is nullable for the +/-Inf
-     * case the protocol encodes as JSON null). */
+     * case the protocol encodes as JSON null). httpOnly and expires feed no
+     * decision of their own: they widen record identity so two records
+     * differing only in either cannot both project (they collide as ambiguous
+     * instead of deduping to a silent winner). */
     private data class CookieRecord(
         val name: String,
         val value: String,
@@ -97,8 +106,11 @@ object BrowserCookieExporter {
         data class Malformed(val detail: String) : ParseOutcome
     }
 
+    /** Strict http(s) gate shared by the authorized-url list here and by
+     * ChromeController's navigation, listing-extractability, and landing
+     * checks: scheme-insensitive compare, no coercion, no substring checks.
+     * Null accepts, a rejection refuses before any exchange. */
     fun checkUrl(url: String): UrlRejection? {
-        // same gate as ChromeController.validateHttpUrl (private there); keep the two in step
         val uri = try {
             URI(url)
         } catch (e: URISyntaxException) {
@@ -119,12 +131,6 @@ object BrowserCookieExporter {
         return UrlAuthorization.Authorized((listOf(pageUrl) + extras).distinct())
     }
 
-    fun export(pageUrl: String, extras: List<String>, cdpCookiesJson: String): ExportResult {
-        val cookies = runCatching { JSONArray(cdpCookiesJson) }.getOrNull()
-            ?: return ExportResult.Refused(ExportRefusal.MalformedAnswer(NOT_AN_ARRAY))
-        return export(pageUrl, extras, cookies)
-    }
-
     fun export(pageUrl: String, extras: List<String>, cookies: JSONArray): ExportResult {
         val authorized = when (val a = authorizedUrls(pageUrl, extras)) {
             is UrlAuthorization.Rejected -> return ExportResult.Refused(ExportRefusal.InvalidUrls(a.reason))
@@ -143,7 +149,9 @@ object BrowserCookieExporter {
         val unauthorized = records.count { !deliverable(it, urls) }
         if (unauthorized > 0) return ExportResult.Refused(ExportRefusal.UnauthorizedCookies(unauthorized))
         val unique = records.distinct()
-        val colliding = unique.groupBy { it.name to it.domain }.values
+        // domainMatches compares lowercased, so the collision key must too: a
+        // case-only domain difference is one cookie slot and must refuse, not ship twice
+        val colliding = unique.groupBy { it.name to it.domain.lowercase() }.values
             .sumOf { group -> if (group.size > 1) group.size else 0 }
         if (colliding > 0) return ExportResult.Refused(ExportRefusal.AmbiguousProjection(colliding))
         // page URL is urls[0]: checkUrl passed for it, so mapNotNull never drops it
@@ -164,12 +172,14 @@ object BrowserCookieExporter {
         for (i in 0 until cookies.length()) {
             val entry = cookies.optJSONObject(i)
                 ?: return ParseOutcome.Malformed(detail(i, "not an object"))
-            val name = requiredString(entry, "name") ?: return ParseOutcome.Malformed(detail(i, "name"))
-            val value = requiredString(entry, "value") ?: return ParseOutcome.Malformed(detail(i, "value"))
-            val domain = requiredString(entry, "domain") ?: return ParseOutcome.Malformed(detail(i, "domain"))
-            val path = requiredString(entry, "path") ?: return ParseOutcome.Malformed(detail(i, "path"))
-            val secure = requiredBoolean(entry, "secure") ?: return ParseOutcome.Malformed(detail(i, "secure"))
-            val httpOnly = requiredBoolean(entry, "httpOnly") ?: return ParseOutcome.Malformed(detail(i, "httpOnly"))
+            // RFC 6265 allows an empty cookie value (Chrome flag cookies arrive
+            // so); name, domain, and path stay non-empty
+            val name = requiredNonEmptyString(entry, "name") ?: return ParseOutcome.Malformed(detail(i, "name"))
+            val value = entry.opt("value") as? String ?: return ParseOutcome.Malformed(detail(i, "value"))
+            val domain = requiredNonEmptyString(entry, "domain") ?: return ParseOutcome.Malformed(detail(i, "domain"))
+            val path = requiredNonEmptyString(entry, "path") ?: return ParseOutcome.Malformed(detail(i, "path"))
+            val secure = entry.opt("secure") as? Boolean ?: return ParseOutcome.Malformed(detail(i, "secure"))
+            val httpOnly = entry.opt("httpOnly") as? Boolean ?: return ParseOutcome.Malformed(detail(i, "httpOnly"))
             // JSON null is the protocol's encoding of an unrepresentable (+/-Inf) expiry
             val expires: Double? = when (val raw = entry.opt("expires")) {
                 null -> return ParseOutcome.Malformed(detail(i, "expires"))
@@ -195,11 +205,10 @@ object BrowserCookieExporter {
         return ParseOutcome.Records(records)
     }
 
-    private fun requiredString(entry: JSONObject, key: String): String? =
-        if (entry.has(key) && !entry.isNull(key)) (entry.opt(key) as? String)?.takeIf { it.isNotEmpty() } else null
-
-    private fun requiredBoolean(entry: JSONObject, key: String): Boolean? =
-        if (entry.has(key) && !entry.isNull(key)) entry.opt(key) as? Boolean else null
+    /** Single-opt form, like the expires and partitionKeyOpaque reads: one safe
+     * cast covers absent key, JSON null, and wrong type; empty fails too. */
+    private fun requiredNonEmptyString(entry: JSONObject, key: String): String? =
+        (entry.opt(key) as? String)?.takeIf { it.isNotEmpty() }
 
     /** Pre-validated by [checkUrl]; null host is unreachable for an authorized url. */
     private fun parseAuthorizedUrl(url: String): AuthorizedUrl? {
@@ -220,12 +229,13 @@ object BrowserCookieExporter {
         }
 
     /** RFC 6265 domain-match: host-only domains need exact equality; dotted
-     * domains take the host and its subdomains, but never an IP-literal host. */
+     * domains take the host and its subdomains, but never an IP-literal host
+     * (CookieCollector.isIpAddress, the one shared IP test). */
     private fun domainMatches(domain: String, host: String): Boolean {
         val d = domain.lowercase()
         return if (d.startsWith(".")) {
             val base = d.substring(1)
-            !isIpLiteral(host) && (host == base || host.endsWith(".$base"))
+            !CookieCollector.isIpAddress(host) && (host == base || host.endsWith(".$base"))
         } else {
             host == d
         }
@@ -241,37 +251,17 @@ object BrowserCookieExporter {
 
     /** Public-suffix sanity guard for dotted domains (Chrome's PSL never sets
      * these; seeing one means the answer cannot be trusted): fewer than two
-     * labels, an empty label, or the domain being itself a compound suffix. */
+     * labels, an empty label, or the domain being itself a compound suffix.
+     * Membership here is exact (the dotted domain equals a suffix), unlike
+     * the WebView flow's registrable-domain grouping over the same table. */
     private fun isOverBroadDomain(domain: String): Boolean {
         if (!domain.startsWith(".")) return false
         val base = domain.substring(1).lowercase()
         val labels = base.split(".")
-        return labels.size < 2 || labels.any { it.isEmpty() } || base in COMPOUND_PUBLIC_SUFFIXES
-    }
-
-    private fun isIpLiteral(host: String): Boolean {
-        if (host.contains(":")) return true
-        val labels = host.split(".")
-        return labels.size == 4 && labels.all { it.isNotEmpty() && it.all { c -> c.isDigit() } }
+        return labels.size < 2 || labels.any { it.isEmpty() } || base in CookieCollector.COMPOUND_SUFFIXES
     }
 
     private fun detail(index: Int, what: String): String = "entry $index: $what".take(MAX_DETAIL)
 
-    private const val NOT_AN_ARRAY = "not a json array"
     private const val MAX_DETAIL = 120
-
-    /** Same compound-suffix families as CookieCollector's private table:
-     * that list answers registrable-domain grouping, this one answers "is
-     * the dotted domain itself a public suffix" and cannot reuse it. */
-    private val COMPOUND_PUBLIC_SUFFIXES = setOf(
-        "ac.uk", "co.uk", "gov.uk", "org.uk", "me.uk", "net.uk",
-        "co.jp", "or.jp", "ne.jp", "ac.jp", "go.jp",
-        "com.au", "net.au", "org.au", "co.nz", "net.nz", "org.nz",
-        "com.br", "net.br", "org.br", "com.mx", "com.ar", "com.tr",
-        "co.in", "net.in", "org.in", "co.za", "com.cn", "net.cn",
-        "com.tw", "com.hk", "com.sg", "co.kr",
-        "co.il", "org.il", "co.th", "or.th", "com.pl", "com.ph",
-        "com.vn", "com.my", "com.co", "com.pe", "com.eg", "com.pk",
-        "com.bd", "co.id", "or.id", "com.sa", "com.ng", "com.gh",
-    )
 }

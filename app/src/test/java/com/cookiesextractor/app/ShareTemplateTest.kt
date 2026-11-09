@@ -1,6 +1,7 @@
 package com.cookiesextractor.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShareTemplateTest {
@@ -85,5 +86,30 @@ class ShareTemplateTest {
     @Test
     fun placeholdersListMatchesTheShareContext() {
         assertEquals(listOf("payload", "url", "title", "host", "date"), ShareTemplate.PLACEHOLDERS)
+    }
+
+    // ---- the shared five-key context builder ----
+
+    @Test
+    fun shareContextMapBuildsTheFiveKeysForAKnownInput() {
+        assertEquals(
+            context,
+            ShareTemplate.shareContextMap(
+                payload = "a=1; b=2",
+                url = "https://example.com/page",
+                title = "Example",
+                host = "example.com",
+                date = "2026-09-06",
+            ),
+        )
+    }
+
+    @Test
+    fun shareContextMapDefaultDateRendersAsIsoDay() {
+        val built = ShareTemplate.shareContextMap(payload = "p", url = "https://h.example/", title = "t", host = "h.example")
+        assertTrue(
+            "date defaults to the yyyy-MM-dd share format: ${built[ShareTemplate.KEY_DATE]}",
+            Regex("\\d{4}-\\d{2}-\\d{2}").matches(built[ShareTemplate.KEY_DATE]!!),
+        )
     }
 }

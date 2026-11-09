@@ -91,12 +91,6 @@ enum class DropCause {
     ENDPOINT_UNAVAILABLE, NAVIGATION_FAILED, LANDING_NOT_HTTP,
 }
 
-/** Rejection of a candidate navigation url, before any exchange. */
-sealed interface UrlRejection {
-    object Malformed : UrlRejection
-    data class SchemeNotAllowed(val scheme: String?) : UrlRejection
-}
-
 /** Rejection of the selected tab's browser context. */
 enum class ContextRejection { NON_DEFAULT, INDISTINGUISHABLE }
 
@@ -180,15 +174,11 @@ class ChromeController(private val client: CdpClient, private val generation: ()
      */
     fun navigate(selection: SelectedTab, url: String): SelectedTab {
         guardLive(selection)
-        val rejection = validateHttpUrl(url)
+        val rejection = BrowserCookieExporter.checkUrl(url)
         if (rejection != null) throw ChromeControllerException(ChromeFailure.NavigationUrlRejected(rejection))
         val g = selection.generation
         ensureGeneration(g)
-        val wsPath = exchanging {
-            val target = findTarget(selection.targetId) ?: invalid(DropCause.TAB_CLOSED)
-            if (target.url != selection.url) invalid(DropCause.URL_CHANGED)
-            (target.wsEndpoint as? WsEndpoint.Available)?.wsPath ?: invalid(DropCause.ENDPOINT_UNAVAILABLE)
-        }
+        val wsPath = resolveTabWsPath(selection)
         ensureGeneration(g)
         val navigated = exchanging {
             client.command(wsPath, "Page.navigate", JSONObject().put("url", url))
@@ -206,7 +196,7 @@ class ChromeController(private val client: CdpClient, private val generation: ()
         if (landed.wsEndpoint !is WsEndpoint.Available) invalid(DropCause.ENDPOINT_UNAVAILABLE)
         // A commit can transiently list an empty url (probed on Chromium 156),
         // and error pages show internal schemes: neither is a consentable page.
-        val landing = validateHttpUrl(landed.url)
+        val landing = BrowserCookieExporter.checkUrl(landed.url)
         if (landing != null) {
             dropSelection(DropCause.LANDING_NOT_HTTP)
             throw ChromeControllerException(ChromeFailure.LandingNotHttp(schemeOf(landed.url)))
@@ -231,41 +221,49 @@ class ChromeController(private val client: CdpClient, private val generation: ()
      * Reads the selected tab's page cookies (plus the extras consented for
      * this one extraction) with a single Network.getCookies command whose
      * urls param is exactly [BrowserCookieExporter.authorizedUrls] of the
-     * re-resolved tab url, never the stale selection copy; nothing else is
-     * asked of the peer (no whole-store or iframe reads, AC2). The navigate
-     * discipline wraps the exchange: guardLive and generation before the
-     * first exchange, the tab re-resolved (same full top-level url, available
-     * endpoint) before the command, and the answer accepted only after
-     * [verify] re-checks the generation and re-resolves the tab again, so a
-     * late answer after a tab or navigation change completes nothing (AC5).
-     * The raw cookies array reaches the exporter untouched; an exporter
-     * refusal is [ChromeFailure.ReadRefused] and keeps the selection live.
+     * selection url, which the re-resolve URL_CHANGED check guarantees is
+     * the live tab's url; nothing else is asked of the peer (no whole-store
+     * or iframe reads, AC2). The navigate discipline wraps the exchange:
+     * guardLive and the authorized-url validation before any exchange
+     * (invalid extras refuse typed before any stream opens, like navigate
+     * validates its url), then the generation, the tab re-resolved (same
+     * full top-level url, available endpoint) before the command, and the
+     * answer accepted only after [verify] re-checks the generation and
+     * re-resolves the tab again, so a late answer after a tab or navigation
+     * change completes nothing (AC5). The raw cookies array reaches the
+     * exporter untouched; an exporter refusal is
+     * [ChromeFailure.ReadRefused] and keeps the selection live.
      */
     fun readCookies(selection: SelectedTab, extras: List<String>): CookieRead {
         guardLive(selection)
-        val g = selection.generation
-        ensureGeneration(g)
-        val (wsPath, pageUrl) = exchanging {
-            val target = findTarget(selection.targetId) ?: invalid(DropCause.TAB_CLOSED)
-            if (target.url != selection.url) invalid(DropCause.URL_CHANGED)
-            val path = (target.wsEndpoint as? WsEndpoint.Available)?.wsPath ?: invalid(DropCause.ENDPOINT_UNAVAILABLE)
-            path to target.url
-        }
-        ensureGeneration(g)
-        val authorized = when (val a = BrowserCookieExporter.authorizedUrls(pageUrl, extras)) {
+        val authorized = when (val a = BrowserCookieExporter.authorizedUrls(selection.url, extras)) {
             is UrlAuthorization.Rejected -> throw refused(ExportRefusal.InvalidUrls(a.reason))
             is UrlAuthorization.Authorized -> a
         }
+        val g = selection.generation
+        ensureGeneration(g)
+        val wsPath = resolveTabWsPath(selection)
+        ensureGeneration(g)
         val answer = exchanging {
             client.command(wsPath, "Network.getCookies", JSONObject().put("urls", JSONArray(authorized.urls)))
         }
         val snapshot = verify(selection)
         val cookies = answer.optJSONArray("cookies")
             ?: throw refused(ExportRefusal.MalformedAnswer(NO_COOKIES_ARRAY))
-        return when (val result = BrowserCookieExporter.export(pageUrl, extras, cookies)) {
+        return when (val result = BrowserCookieExporter.export(selection.url, extras, cookies)) {
             is ExportResult.Refused -> throw refused(result.reason)
             is ExportResult.Exported -> CookieRead(snapshot, result)
         }
+    }
+
+    /** Re-resolves the selected tab inside one exchange and returns its live
+     * ws path: a tab gone from the listing, a changed top-level url
+     * (fragments included), or an unavailable endpoint each drop the
+     * selection (AC4), never a silent fallback to another tab. */
+    private fun resolveTabWsPath(selection: SelectedTab): String = exchanging {
+        val target = findTarget(selection.targetId) ?: invalid(DropCause.TAB_CLOSED)
+        if (target.url != selection.url) invalid(DropCause.URL_CHANGED)
+        (target.wsEndpoint as? WsEndpoint.Available)?.wsPath ?: invalid(DropCause.ENDPOINT_UNAVAILABLE)
     }
 
     private fun refused(reason: ExportRefusal): ChromeControllerException =
@@ -312,7 +310,7 @@ class ChromeController(private val client: CdpClient, private val generation: ()
 
     private fun extractabilityReasonOf(target: CdpTargetInfo): TabReason? = when {
         target.type != "page" -> TabReason.NotAPageType(target.type.take(MAX_TYPE_CHARS))
-        validateHttpUrl(target.url) != null -> TabReason.SchemeNotHttp(schemeOf(target.url))
+        BrowserCookieExporter.checkUrl(target.url) != null -> TabReason.SchemeNotHttp(schemeOf(target.url))
         target.wsEndpoint !is WsEndpoint.Available -> TabReason.EndpointNotAvailable(target.wsEndpoint)
         else -> null
     }
@@ -345,22 +343,6 @@ class ChromeController(private val client: CdpClient, private val generation: ()
         if (contextId != defaultId) {
             throw ChromeControllerException(ChromeFailure.UnsupportedContext(ContextRejection.NON_DEFAULT))
         }
-    }
-
-    /** Strict http(s) gate for navigation, listing extractability, and landing
-     * checks: scheme-insensitive compare, no coercion, no substring checks. */
-    private fun validateHttpUrl(url: String): UrlRejection? {
-        val uri = try {
-            URI(url)
-        } catch (e: URISyntaxException) {
-            return UrlRejection.Malformed
-        }
-        val scheme = uri.scheme ?: return UrlRejection.Malformed
-        if (!scheme.equals("http", ignoreCase = true) && !scheme.equals("https", ignoreCase = true)) {
-            return UrlRejection.SchemeNotAllowed(scheme.lowercase())
-        }
-        if (uri.host.isNullOrEmpty()) return UrlRejection.Malformed
-        return null
     }
 
     private fun schemeOf(url: String): String? = try {

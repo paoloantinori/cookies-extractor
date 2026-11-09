@@ -702,13 +702,11 @@ class MainActivity : AppCompatActivity() {
         // A non-network page (the handoff screen, COK-45) has no meaningful url/host:
         // template {url}/{host} fall back to the URL the user actually came from.
         val url = currentNetworkUrl() ?: entryUrl.orEmpty()
-        return mapOf(
-            ShareTemplate.KEY_PAYLOAD to payload,
-            ShareTemplate.KEY_URL to url,
-            ShareTemplate.KEY_TITLE to webView.title.orEmpty(),
-            ShareTemplate.KEY_HOST to Uri.parse(url).host.orEmpty(),
-            // SimpleDateFormat, not java.time: minSdk 24 without coreLibraryDesugaring.
-            ShareTemplate.KEY_DATE to SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()),
+        return ShareTemplate.shareContextMap(
+            payload = payload,
+            url = url,
+            title = webView.title.orEmpty(),
+            host = Uri.parse(url).host.orEmpty(),
         )
     }
 

@@ -528,15 +528,13 @@ class ChromeControllerTest {
 
     @Test
     fun readCookiesInvalidExtraRefusesBeforeAnyCookieCommand() {
-        val peer = FakeCdpPeer().apply {
-            scriptSelectedState(url = pageUrl)
-            scriptList(tabJson("T1", pageUrl))
-        }
+        val peer = FakeCdpPeer().apply { scriptSelectedState(url = pageUrl) }
         val c = controller(peer)
         val selected = c.select("T1")
+        val streamsAfterSelect = peer.writes.size
         val failure = failureOf { c.readCookies(selected, listOf("ftp://extra.example/")) }
         assertEquals(ChromeFailure.ReadRefused(ExportRefusal.InvalidUrls(UrlRejection.SchemeNotAllowed("ftp"))), failure)
-        assertEquals("no command stream was opened", 6, peer.writes.size)
+        assertEquals("invalid extras refuse before any stream opens, not just before the command", streamsAfterSelect, peer.writes.size)
         assertSame(selected, c.currentSelection())
     }
 

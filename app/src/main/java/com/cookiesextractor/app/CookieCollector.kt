@@ -82,9 +82,10 @@ object CookieCollector {
      * Public suffixes with more than one label that matter for logins (curated, not the
      * full PSL: 52 entries cover the compound ccTLD families a real IdP sits under).
      * Matched against the host tail, longest first, so ".ac.uk" wins over a hypothetical
-     * ".uk". Pure data, no dependency.
+     * ".uk". Pure data, no dependency. Also read by BrowserCookieExporter for exact
+     * over-broad membership (internal like hostFromUrl: same-module callers only).
      */
-    private val COMPOUND_SUFFIXES = listOf(
+    internal val COMPOUND_SUFFIXES = listOf(
         "ac.uk", "co.uk", "gov.uk", "org.uk", "me.uk", "net.uk",
         "co.jp", "or.jp", "ne.jp", "ac.jp", "go.jp",
         "com.au", "net.au", "org.au", "co.nz", "net.nz", "org.nz",
@@ -119,8 +120,9 @@ object CookieCollector {
     /**
      * Dotted-quad IPv4 (all-numeric labels). Any host containing ':' is an IPv6 literal
      * (hostFromUrl strips the brackets), including IPv4-mapped forms that carry dots.
+     * The one shared IP test: BrowserCookieExporter's domain-match reads it too.
      */
-    private fun isIpAddress(host: String): Boolean {
+    internal fun isIpAddress(host: String): Boolean {
         if (host.contains(":")) return true
         if (!host.contains(".")) return false
         val labels = host.split(".")
