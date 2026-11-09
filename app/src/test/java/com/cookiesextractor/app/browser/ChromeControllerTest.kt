@@ -408,6 +408,226 @@ class ChromeControllerTest {
         )
     }
 
+    // ---- readCookies (COK-48.4 unit 2) ----
+
+    private val pageUrl = "https://site.example/start"
+
+    private fun cdpCookie(
+        name: String,
+        domain: String,
+        path: String = "/",
+        secure: Boolean = true,
+        partitionKeyOpaque: Boolean = false,
+    ): JSONObject = JSONObject()
+        .put("name", name)
+        .put("value", "v-$name")
+        .put("domain", domain)
+        .put("path", path)
+        .put("secure", secure)
+        .put("httpOnly", false)
+        .put("expires", 2000000.0)
+        .put("partitionKeyOpaque", partitionKeyOpaque)
+
+    private fun cookiesResult(vararg cookies: JSONObject): String =
+        JSONObject().put("cookies", JSONArray().apply { cookies.forEach { put(it) } }).toString()
+
+    /** Streams for a read whose tab stays put: pre-resolve list, command id 4, verify list. */
+    private fun FakeCdpPeer.scriptStableRead(vararg cookies: JSONObject, url: String = pageUrl) {
+        scriptList(tabJson("T1", url))
+        scriptCommand(4, cookiesResult(*cookies))
+        scriptList(tabJson("T1", url))
+    }
+
+    @Test
+    fun readCookiesWritesExactlyTheAuthorizedUrlsOnTheWireAndReturnsTheExport() {
+        val peer = FakeCdpPeer().apply {
+            scriptSelectedState(url = pageUrl)
+            scriptStableRead(cdpCookie("sid", ".site.example"), cdpCookie("token", ".site.example"))
+        }
+        val c = controller(peer)
+        val selected = c.select("T1")
+        val read = c.readCookies(selected, emptyList())
+
+        assertEquals(TabSnapshot("T1", pageUrl, "title-T1", 5L), read.snapshot)
+        assertEquals(2, read.exported.structuredCookieCount)
+        assertEquals(2, read.exported.flatCookieCount)
+        assertEquals("sid=v-sid; token=v-token", read.exported.flatText)
+
+        assertTrue(peer.clientText(6).startsWith("GET /devtools/page/T1 HTTP/1.1\r\n"))
+        val frames = writtenFrames(peer, 6)
+        assertEquals("one command frame per read, nothing else", 1, frames.size)
+        val sent = JSONObject(String(frames[0].payload, Charsets.UTF_8))
+        assertEquals("Network.getCookies", sent.getString("method"))
+        assertEquals(listOf(pageUrl), sent.getJSONObject("params").getJSONArray("urls").let { a -> (0 until a.length()).map { a.getString(it) } })
+        assertTrue("command carries a positive id", sent.optInt("id", 0) > 0)
+    }
+
+    @Test
+    fun readCookiesCarriesPageAndExtraUrlsAndKeepsExtraCookiesOutOfTheFlatPayload() {
+        val peer = FakeCdpPeer().apply {
+            scriptSelectedState(url = pageUrl)
+            scriptStableRead(
+                cdpCookie("sid", ".site.example"),
+                cdpCookie("extra", "extra.example", secure = false),
+            )
+        }
+        val c = controller(peer)
+        val selected = c.select("T1")
+        val read = c.readCookies(selected, listOf("https://extra.example/x"))
+
+        assertEquals(2, read.exported.structuredCookieCount)
+        assertEquals(1, read.exported.flatCookieCount)
+        assertEquals("sid=v-sid", read.exported.flatText)
+
+        val sent = JSONObject(String(writtenFrames(peer, 6)[0].payload, Charsets.UTF_8))
+        val urls = sent.getJSONObject("params").getJSONArray("urls")
+        assertEquals(listOf(pageUrl, "https://extra.example/x"), (0 until urls.length()).map { urls.getString(it) })
+    }
+
+    @Test
+    fun readCookiesRefusalSurfacesTheTypedRefusalAndKeepsTheSelectionLive() {
+        val peer = FakeCdpPeer().apply {
+            scriptSelectedState(url = pageUrl)
+            scriptStableRead(cdpCookie("sid", ".site.example"), cdpCookie("chsc", ".site.example", partitionKeyOpaque = true))
+        }
+        val c = controller(peer)
+        val selected = c.select("T1")
+        val failure = failureOf { c.readCookies(selected, emptyList()) }
+        assertEquals(ChromeFailure.ReadRefused(ExportRefusal.PartitionedCookies(1)), failure)
+        assertSame("a refused answer invalidates the payload, not the selection", selected, c.currentSelection())
+        assertEquals("every scripted exchange ran before the refusal", 8, peer.writes.size)
+    }
+
+    @Test
+    fun readCookiesEmptyJarRefusesNoCookiesWithoutDroppingTheSelection() {
+        val peer = FakeCdpPeer().apply {
+            scriptSelectedState(url = pageUrl)
+            scriptStableRead()
+        }
+        val c = controller(peer)
+        val selected = c.select("T1")
+        val failure = failureOf { c.readCookies(selected, emptyList()) }
+        assertEquals(ChromeFailure.ReadRefused(ExportRefusal.NoCookies(1)), failure)
+        assertSame(selected, c.currentSelection())
+    }
+
+    @Test
+    fun readCookiesAnswerWithoutACookiesArrayIsAMalformedRefusal() {
+        val peer = FakeCdpPeer().apply {
+            scriptSelectedState(url = pageUrl)
+            scriptList(tabJson("T1", pageUrl))
+            scriptCommand(4, """{}""")
+            scriptList(tabJson("T1", pageUrl))
+        }
+        val c = controller(peer)
+        val selected = c.select("T1")
+        val failure = failureOf { c.readCookies(selected, emptyList()) }
+        assertEquals(ChromeFailure.ReadRefused(ExportRefusal.MalformedAnswer("no cookies array in the answer")), failure)
+        assertSame(selected, c.currentSelection())
+    }
+
+    @Test
+    fun readCookiesInvalidExtraRefusesBeforeAnyCookieCommand() {
+        val peer = FakeCdpPeer().apply {
+            scriptSelectedState(url = pageUrl)
+            scriptList(tabJson("T1", pageUrl))
+        }
+        val c = controller(peer)
+        val selected = c.select("T1")
+        val failure = failureOf { c.readCookies(selected, listOf("ftp://extra.example/")) }
+        assertEquals(ChromeFailure.ReadRefused(ExportRefusal.InvalidUrls(UrlRejection.SchemeNotAllowed("ftp"))), failure)
+        assertEquals("no command stream was opened", 6, peer.writes.size)
+        assertSame(selected, c.currentSelection())
+    }
+
+    @Test
+    fun readCookiesFailsTypedWhenTheTabClosedBetweenSelectionAndRead() {
+        val peer = FakeCdpPeer().apply {
+            scriptSelectedState(url = pageUrl)
+            scriptList(tabJson("B2", "https://b.example/"))
+        }
+        val c = controller(peer)
+        val selected = c.select("T1")
+        assertEquals(ChromeFailure.SelectionNotLive(DropCause.TAB_CLOSED), failureOf { c.readCookies(selected, emptyList()) })
+        assertNull(c.currentSelection())
+    }
+
+    @Test
+    fun readCookiesFailsTypedWhenTheUrlChangedBeforeTheRead() {
+        val peer = FakeCdpPeer().apply {
+            scriptSelectedState(url = pageUrl)
+            scriptList(tabJson("T1", "https://site.example/elsewhere"))
+        }
+        val c = controller(peer)
+        val selected = c.select("T1")
+        assertEquals(ChromeFailure.SelectionNotLive(DropCause.URL_CHANGED), failureOf { c.readCookies(selected, emptyList()) })
+    }
+
+    @Test
+    fun readCookiesGenerationBumpMidReadFailsClosedAfterTheCommand() {
+        val peer = FakeCdpPeer().apply {
+            scriptSelectedState(url = pageUrl)
+            scriptStableRead(cdpCookie("sid", ".site.example"))
+        }
+        var calls = 0
+        // gen() calls: select's two, readCookies's two, then verify's first: the
+        // bump lands after the command reached the wire, before the post-verify
+        val c = controller(peer) { calls++; if (calls <= 4) 5L else 6L }
+        val selected = c.select("T1")
+        val failure = failureOf { c.readCookies(selected, emptyList()) }
+        assertEquals(ChromeFailure.SelectionNotLive(DropCause.GENERATION_MOVED), failure)
+        assertEquals("the read command reached the wire and nothing followed it", 7, peer.writes.size)
+        assertTrue(peer.clientText(6).startsWith("GET /devtools/page/T1 HTTP/1.1\r\n"))
+        assertNull(c.currentSelection())
+    }
+
+    @Test
+    fun readCookiesChannelLossDuringTheExchangeFailsTypedAndDropsTheSelection() {
+        val peer = FakeCdpPeer().apply {
+            scriptSelectedState(url = pageUrl)
+            scriptList(tabJson("T1", pageUrl))
+            scripts += httpExchangeBytes(500, "Server Error", "")
+        }
+        val c = controller(peer)
+        val selected = c.select("T1")
+        val failure = failureOf { c.readCookies(selected, emptyList()) }
+        assertEquals(ChromeFailure.ChannelLost(CdpFailure.UpgradeRejected(500)), failure)
+        assertNull(c.currentSelection())
+        val after = failureOf { c.verify(selected) }
+        assertEquals(ChromeFailure.SelectionNotLive(DropCause.CHANNEL_LOST), after)
+    }
+
+    @Test
+    fun readCookiesLateAnswerAfterTheTabVanishedIsDiscarded() {
+        val peer = FakeCdpPeer().apply {
+            scriptSelectedState(url = pageUrl)
+            scriptList(tabJson("T1", pageUrl))
+            scriptCommand(4, cookiesResult(cdpCookie("sid", ".site.example")))
+            scriptList(tabJson("B2", "https://b.example/"))
+        }
+        val c = controller(peer)
+        val selected = c.select("T1")
+        val failure = failureOf { c.readCookies(selected, emptyList()) }
+        assertEquals(ChromeFailure.SelectionNotLive(DropCause.TAB_CLOSED), failure)
+        assertEquals("the answer arrived and was still discarded", 8, peer.writes.size)
+        assertNull(c.currentSelection())
+    }
+
+    @Test
+    fun readCookiesLateAnswerAfterASameOriginPathChangeIsDiscarded() {
+        val peer = FakeCdpPeer().apply {
+            scriptSelectedState(url = pageUrl)
+            scriptList(tabJson("T1", pageUrl))
+            scriptCommand(4, cookiesResult(cdpCookie("sid", ".site.example")))
+            scriptList(tabJson("T1", "https://site.example/logged-in"))
+        }
+        val c = controller(peer)
+        val selected = c.select("T1")
+        val failure = failureOf { c.readCookies(selected, emptyList()) }
+        assertEquals(ChromeFailure.SelectionNotLive(DropCause.URL_CHANGED), failure)
+        assertNull(c.currentSelection())
+    }
+
     @Test
     fun operationsWithoutLiveSelectionFailTyped() {
         val stranger = SelectedTab("X", "https://x.example/", "t", 1L)

@@ -47,10 +47,12 @@ object SpikeDriver {
     const val ACTION_FORGET = "cookies.spike.FORGET"
     const val ACTION_STATUS = "cookies.spike.STATUS"
     const val ACTION_PROD_STACK = "cookies.spike.PROD_STACK"
+    const val ACTION_COOKIE_EXPORT = "cookies.spike.COOKIE_EXPORT"
     const val EXTRA_PORT = "port"
     const val EXTRA_CODE = "code"
     const val EXTRA_URL = "url"
     const val EXTRA_TARGET_ID = "targetId"
+    const val EXTRA_EXTRAS = "extras"
 
     /** Every driver extra in one place: the next --es lands here, not in four files. */
     data class DriverArgs(
@@ -58,6 +60,7 @@ object SpikeDriver {
         val code: String = "",
         val url: String = "",
         val targetId: String = "",
+        val extras: String = "",
     )
 
     fun argsFrom(intent: Intent?): DriverArgs = DriverArgs(
@@ -65,13 +68,14 @@ object SpikeDriver {
         code = intent?.getStringExtra(EXTRA_CODE).orEmpty(),
         url = intent?.getStringExtra(EXTRA_URL).orEmpty(),
         targetId = intent?.getStringExtra(EXTRA_TARGET_ID).orEmpty(),
+        extras = intent?.getStringExtra(EXTRA_EXTRAS).orEmpty(),
     )
 
     /** Actions that need an ADB connection before their op runs. */
     private val NEEDS_CONNECTION = setOf(
         ACTION_TARGETS, ACTION_WS_TEST, ACTION_LOOPBACK_TEST, ACTION_ECHO_TEST, ACTION_REVERSE_TEST,
         ACTION_FIXTURE, ACTION_FIXTURE_PAGE, ACTION_HTTPS, ACTION_COOKIE_SET, ACTION_READ_COOKIES,
-        ACTION_CLEANUP, ACTION_DRIVER_RUN, ACTION_PROD_STACK,
+        ACTION_CLEANUP, ACTION_DRIVER_RUN, ACTION_PROD_STACK, ACTION_COOKIE_EXPORT,
     )
 
     /** Engine steps can wait 60s+: the broadcast receiver refuses them (the
@@ -80,7 +84,7 @@ object SpikeDriver {
 
     /** Runs one action and returns the sanitized report line. Never throws. */
     fun dispatch(context: Context, action: String, args: DriverArgs): String = try {
-        val (port, code, url, targetId) = args
+        val (port, code, url, targetId, extras) = args
         val appContext = context.applicationContext
         val ops = SpikeOps(appContext)
         when (action) {
@@ -144,6 +148,18 @@ object SpikeDriver {
                     "prodStack: bad --es url (absolute http/https required)"
                 } else {
                     ops.ensureConnected(); prodStack(ops, targetId, url)
+                }
+            }
+            ACTION_COOKIE_EXPORT -> {
+                // shell-side hygiene only; readCookies re-validates every entry for real
+                val extraList = extras.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                val badExtra = extraList.firstOrNull { !it.startsWith("http://", true) && !it.startsWith("https://", true) }
+                when {
+                    targetId.isBlank() -> "cookieExport: need --es targetId"
+                    badExtra != null -> "cookieExport: bad --es extras (comma-separated absolute http/https urls)"
+                    else -> {
+                        ops.ensureConnected(); cookieExport(ops, targetId, extraList)
+                    }
                 }
             }
             // no pre-validation: the engine's own reject() publishes the canonical
@@ -432,5 +448,27 @@ object SpikeDriver {
             lines.add("FAILED ${e.failure.javaClass.simpleName}: ${e.message}")
         }
         return lines.joinToString(" || ")
+    }
+
+    /**
+     * COK-48.4 unit 2 device proof: the production read path over the spike
+     * fork, connect -> PROD-stack select -> ChromeController.readCookies. The
+     * single report line is sanitized: cookie counts and the page url with
+     * query and fragment stripped, never cookie names, cookie values, or urls
+     * with queries; a refusal prints only the typed refusal text. Prod-stack
+     * scale (~7 exchanges at the 800ms device gap), so drive it from the
+     * activity or service surface, not the receiver's ~10s goAsync window.
+     */
+    private fun cookieExport(ops: SpikeOps, targetId: String, extras: List<String>): String {
+        val client = AdbDevToolsTransport.client(ops.manager)
+        val controller = ChromeController(client) { 0L }
+        return try {
+            val selection = controller.select(targetId)
+            val read = controller.readCookies(selection, extras)
+            val page = read.snapshot.url.substringBefore('?').substringBefore('#')
+            "read ok structured=${read.exported.structuredCookieCount} flat=${read.exported.flatCookieCount} page=${page.take(60)}"
+        } catch (e: ChromeControllerException) {
+            "FAILED ${e.failure.javaClass.simpleName}: ${e.message?.take(200) ?: "no message"}"
+        }
     }
 }

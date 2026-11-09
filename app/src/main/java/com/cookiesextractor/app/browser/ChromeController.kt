@@ -7,14 +7,16 @@ import com.cookiesextractor.app.cdp.CdpTargetInfo
 import com.cookiesextractor.app.cdp.WsEndpoint
 import java.net.URI
 import java.net.URISyntaxException
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
  * COK-48.3 unit 3 tab controller: selection by targetId (never position, never
  * the first tab), HTTP(S)-only navigation of the selected tab, and verification
  * of the current tab, on top of [CdpClient] and the generation vocabulary of
- * BrowserSession. Pure JVM, no android imports: COK-48.4 owns cookie reading,
- * COK-48.5 the UI, unit 4 the ADB adapter. The one-shot model has no event
+ * BrowserSession, plus the COK-48.4 cookie-read orchestration
+ * ([readCookies]). Pure JVM, no android imports: COK-48.5 owns the UI, unit 4
+ * the ADB adapter. The one-shot model has no event
  * subscription, so doc-1's documentGeneration is realized as full top-level-URL
  * comparison (fragment changes count: /json/list reflects same-document
  * fragment changes, probed on Chromium 156) and title changes never invalidate
@@ -76,6 +78,13 @@ data class TabSnapshot(
     val generation: Long,
 )
 
+/** A completed cookie read: the post-exchange verified snapshot the consent
+ * screen shows, plus [BrowserCookieExporter]'s payloads and counts. */
+data class CookieRead(
+    val snapshot: TabSnapshot,
+    val exported: ExportResult.Exported,
+)
+
 /** Why a live selection is gone; NONE means nothing was ever selected. */
 enum class DropCause {
     NONE, REPLACED, CHANNEL_LOST, GENERATION_MOVED, TAB_CLOSED, URL_CHANGED,
@@ -113,6 +122,11 @@ sealed interface ChromeFailure {
 
     /** After navigation the tab shows a non-http(s) (or empty) url. */
     data class LandingNotHttp(val scheme: String?) : ChromeFailure
+
+    /** BrowserCookieExporter refused the read's answer (typed, sanitized by
+     * [ExportRefusal.message]): the tab is still the consented page, so the
+     * selection stays live and a retry after a fresh read is possible. */
+    data class ReadRefused(val reason: ExportRefusal) : ChromeFailure
 }
 
 class ChromeControllerException(val failure: ChromeFailure) : Exception(failure.describe())
@@ -127,6 +141,7 @@ private fun ChromeFailure.describe(): String = when (this) {
     is ChromeFailure.NavigationUrlRejected -> "navigation url rejected: $rejection"
     is ChromeFailure.NavigationFailed -> "page navigation failed: $errorText"
     is ChromeFailure.LandingNotHttp -> "navigation landed on a non-http url (scheme ${scheme ?: "none"})"
+    is ChromeFailure.ReadRefused -> "cookie read refused: ${reason.message}"
 }
 
 class ChromeController(private val client: CdpClient, private val generation: () -> Long) {
@@ -211,6 +226,50 @@ class ChromeController(private val client: CdpClient, private val generation: ()
         if (target.url != selection.url) invalid(DropCause.URL_CHANGED)
         return TabSnapshot(selection.targetId, target.url, target.title, g)
     }
+
+    /**
+     * Reads the selected tab's page cookies (plus the extras consented for
+     * this one extraction) with a single Network.getCookies command whose
+     * urls param is exactly [BrowserCookieExporter.authorizedUrls] of the
+     * re-resolved tab url, never the stale selection copy; nothing else is
+     * asked of the peer (no whole-store or iframe reads, AC2). The navigate
+     * discipline wraps the exchange: guardLive and generation before the
+     * first exchange, the tab re-resolved (same full top-level url, available
+     * endpoint) before the command, and the answer accepted only after
+     * [verify] re-checks the generation and re-resolves the tab again, so a
+     * late answer after a tab or navigation change completes nothing (AC5).
+     * The raw cookies array reaches the exporter untouched; an exporter
+     * refusal is [ChromeFailure.ReadRefused] and keeps the selection live.
+     */
+    fun readCookies(selection: SelectedTab, extras: List<String>): CookieRead {
+        guardLive(selection)
+        val g = selection.generation
+        ensureGeneration(g)
+        val (wsPath, pageUrl) = exchanging {
+            val target = findTarget(selection.targetId) ?: invalid(DropCause.TAB_CLOSED)
+            if (target.url != selection.url) invalid(DropCause.URL_CHANGED)
+            val path = (target.wsEndpoint as? WsEndpoint.Available)?.wsPath ?: invalid(DropCause.ENDPOINT_UNAVAILABLE)
+            path to target.url
+        }
+        ensureGeneration(g)
+        val authorized = when (val a = BrowserCookieExporter.authorizedUrls(pageUrl, extras)) {
+            is UrlAuthorization.Rejected -> throw refused(ExportRefusal.InvalidUrls(a.reason))
+            is UrlAuthorization.Authorized -> a
+        }
+        val answer = exchanging {
+            client.command(wsPath, "Network.getCookies", JSONObject().put("urls", JSONArray(authorized.urls)))
+        }
+        val snapshot = verify(selection)
+        val cookies = answer.optJSONArray("cookies")
+            ?: throw refused(ExportRefusal.MalformedAnswer(NO_COOKIES_ARRAY))
+        return when (val result = BrowserCookieExporter.export(pageUrl, extras, cookies)) {
+            is ExportResult.Refused -> throw refused(result.reason)
+            is ExportResult.Exported -> CookieRead(snapshot, result)
+        }
+    }
+
+    private fun refused(reason: ExportRefusal): ChromeControllerException =
+        ChromeControllerException(ChromeFailure.ReadRefused(reason))
 
     private fun guardLive(selection: SelectedTab) {
         val current = active
@@ -316,5 +375,6 @@ class ChromeController(private val client: CdpClient, private val generation: ()
         const val MAX_ERROR_TEXT = 120
         const val MAX_PRODUCT_CHARS = 64
         const val MAX_TYPE_CHARS = 40
+        const val NO_COOKIES_ARRAY = "no cookies array in the answer"
     }
 }
