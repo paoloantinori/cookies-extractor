@@ -60,6 +60,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // COK-48.1 spike: distinct applicationId so the debug build installs on the
+            // phone alongside the release-signed app without a signature clash or any
+            // data wipe of the real installation.
+            applicationIdSuffix = ".spike"
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
@@ -104,6 +110,21 @@ dependencies {
     // the real org.json on the test classpath shadows the android.jar stub, so
     // MonitorAlerts' JSON parsing is unit-testable (COK-26)
     testImplementation("org.json:json:20240303")
+
+    // COK-48.1 spike (debug builds only): same-device ADB client. Served ONLY
+    // from mavenLocal (settings.gradle.kts scopes it exclusively to this group):
+    // the COK-48.7 instrumented build of the osservatorionessuno/libadb-android-bc
+    // fork, publishToMavenLocal'd from ~/data/repo/personal/libadb-android-bc.
+    // No remote repository carries these coordinates; a machine without the local
+    // artifact fails resolution by design. Pure-Java SPAKE2 (no LGPL native lib),
+    // BouncyCastle lightweight TLS (no Conscrypt, no hidden APIs), bounded read
+    // queue with deferred OKAY backpressure and the negotiated-checksum fix that
+    // the stock 3.1.1 lacks (it loses/closes localabstract streams after the
+    // second write; evidence in
+    // .audit/chrome-local-adb/research_libadb-localabstract-ws_2026-11-07.md).
+    // Dual GPL-3.0-or-later OR Apache-2.0: used under Apache-2.0.
+    debugImplementation("io.github.muntashirakon:libadb:3.5.1")
+    debugImplementation("org.bouncycastle:bcpkix-jdk15to18:1.84")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
 }

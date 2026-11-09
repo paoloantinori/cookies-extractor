@@ -1,0 +1,305 @@
+package com.cookiesextractor.app.spike
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * The single adb-driver dispatch for the spike: every action constant, the whole
+ * action table, argument validation and the catch formatting live here, so the
+ * three Android surfaces (broadcast receiver, foreground service, translucent
+ * activity) are thin shells and every action is reachable from every surface.
+ * Delivery note: ColorOS withholds broadcasts to this package while it is CACHED;
+ * with the app in foreground (or its activity topmost) broadcasts deliver fine,
+ * as every device round since 08/11 ran through the receiver.
+ */
+object SpikeDriver {
+
+    const val TAG = "SpikeDriver"
+
+    const val ACTION_PAIR = "cookies.spike.PAIR"
+    const val ACTION_CONNECT_AUTO = "cookies.spike.CONNECT_AUTO"
+    const val ACTION_CONNECT_MANUAL = "cookies.spike.CONNECT_MANUAL"
+    const val ACTION_TARGETS = "cookies.spike.TARGETS"
+    const val ACTION_WS_TEST = "cookies.spike.WS_TEST"
+    const val ACTION_LOOPBACK_TEST = "cookies.spike.LOOPBACK_TEST"
+    const val ACTION_ECHO_TEST = "cookies.spike.ECHO_TEST"
+    const val ACTION_REVERSE_TEST = "cookies.spike.REVERSE_TEST"
+    const val ACTION_FIXTURE = "cookies.spike.FIXTURE"
+    const val ACTION_FIXTURE_PAGE = "cookies.spike.FIXTURE_PAGE"
+    const val ACTION_HTTPS = "cookies.spike.HTTPS"
+    const val ACTION_COOKIE_SET = "cookies.spike.COOKIE_SET"
+    const val ACTION_READ_COOKIES = "cookies.spike.READ_COOKIES"
+    const val ACTION_CLEANUP = "cookies.spike.CLEANUP"
+    const val ACTION_DISCONNECT = "cookies.spike.DISCONNECT"
+    const val ACTION_DRIVER_RUN = "cookies.spike.DRIVER_RUN"
+    const val ACTION_FORGET = "cookies.spike.FORGET"
+    const val ACTION_STATUS = "cookies.spike.STATUS"
+    const val EXTRA_PORT = "port"
+    const val EXTRA_CODE = "code"
+    const val EXTRA_URL = "url"
+
+    /** Actions that need an ADB connection before their op runs. */
+    private val NEEDS_CONNECTION = setOf(
+        ACTION_TARGETS, ACTION_WS_TEST, ACTION_LOOPBACK_TEST, ACTION_ECHO_TEST, ACTION_REVERSE_TEST,
+        ACTION_FIXTURE, ACTION_FIXTURE_PAGE, ACTION_HTTPS, ACTION_COOKIE_SET, ACTION_READ_COOKIES,
+        ACTION_CLEANUP, ACTION_DRIVER_RUN,
+    )
+
+    /** Runs one action and returns the sanitized report line. Never throws. */
+    fun dispatch(context: Context, action: String, port: Int, code: String, url: String): String = try {
+        val appContext = context.applicationContext
+        val ops = SpikeOps(appContext)
+        when (action) {
+            ACTION_PAIR -> {
+                if (port <= 0 || code.length != 6) {
+                    "pair: bad args (need --ei port --es code 6digits)"
+                } else {
+                    ops.pair(port, code)
+                }
+            }
+            ACTION_CONNECT_AUTO -> ops.connectAuto()
+            ACTION_CONNECT_MANUAL -> {
+                if (port <= 0) "connect manual: need --ei port" else ops.connectManual(port)
+            }
+            ACTION_DISCONNECT -> ops.disconnect()
+            ACTION_FORGET -> ops.forget()
+            ACTION_STATUS -> "identity=${ops.manager.hasIdentity()} connected=${runCatching { ops.manager.isConnected }.getOrDefault(false)}"
+            ACTION_TARGETS -> {
+                ops.ensureConnected(); ops.listTargets()
+            }
+            ACTION_WS_TEST -> {
+                ops.ensureConnected(); CdpWire.wsTest(ops::openDevTools)
+            }
+            ACTION_LOOPBACK_TEST -> {
+                ops.ensureConnected(); loopbackTest(ops)
+            }
+            ACTION_ECHO_TEST -> {
+                ops.ensureConnected(); echoTest(ops)
+            }
+            ACTION_REVERSE_TEST -> {
+                ops.ensureConnected(); reverseTest(ops)
+            }
+            ACTION_FIXTURE -> {
+                ops.ensureConnected(); ops.fixtureProbe()
+            }
+            ACTION_FIXTURE_PAGE -> {
+                ops.ensureConnected(); fixturePageProbe(ops)
+            }
+            ACTION_HTTPS -> {
+                ops.ensureConnected(); ops.httpsProbe()
+            }
+            ACTION_COOKIE_SET -> {
+                ops.ensureConnected(); ops.cookieSetProbe()
+            }
+            ACTION_READ_COOKIES -> {
+                if (url.isEmpty()) "readCookies: need --es url" else {
+                    ops.ensureConnected(); ops.readCookies(url)
+                }
+            }
+            ACTION_CLEANUP -> {
+                ops.ensureConnected(); ops.cleanupTabs()
+            }
+            ACTION_DRIVER_RUN -> {
+                ops.ensureConnected(port); driverRun(ops)
+            }
+            else -> "unknown action $action"
+        }
+    } catch (e: Exception) {
+        "${e.javaClass.simpleName}: ${e.message?.take(200) ?: "no message"}"
+    }
+
+    /** Client-vs-server discrimination: run the CDP call against the on-device fake
+     * DevTools endpoint and log both sides' view of the bytes. */
+    private fun loopbackTest(ops: SpikeOps): String {
+        LoopbackDevToolsServer.start()
+        try {
+            val stream = ops.manager.openStream("localabstract:${LoopbackDevToolsServer.SOCKET_NAME}")
+            val input = stream.openInputStream()
+            val output = stream.openOutputStream()
+            val frame = WsFrames.encodeClientText(
+                """{"id":1,"method":"Browser.getVersion"}""".toByteArray(Charsets.UTF_8),
+            )
+            // PIPELINE variant: write handshake AND frame before any read. Discriminates
+            // "second write after an intervening read never leaves" from deeper transport bugs.
+            output.write(CdpWire.handshakeRequest("devtools/browser/probe").toByteArray(Charsets.UTF_8))
+            output.write(frame)
+            output.flush()
+            // repeat the frame twice more (with gaps): pattern analysis for the
+            // lost-second-write defect (first write per stream always arrives)
+            Thread.sleep(700)
+            output.write(frame)
+            output.flush()
+            Thread.sleep(700)
+            output.write(frame)
+            output.flush()
+            Log.i("SpikeProbe", "CLIENT: handshake + 3x frame pipelined")
+            val (status, _) = CdpWire.readHttpResponse(input)
+            Log.i("SpikeProbe", "CLIENT: status=$status")
+            val resp = ByteArray(64)
+            var got = 0
+            while (got < 64) {
+                val b = input.read()
+                if (b < 0) break
+                resp[got++] = b.toByte()
+            }
+            Log.i("SpikeProbe", "CLIENT: raw resp ${resp.take(got).joinToString(" ") { "%02x".format(it) }}")
+            stream.close()
+            return "pipeline done, status=$status, rawBytes=$got"
+        } finally {
+            LoopbackDevToolsServer.stop()
+        }
+    }
+
+    /**
+     * Reverse-tunnel test: ask adbd (one-shot service string) to forward our local
+     * abstract socket to Chrome's DevTools socket, then run HTTP+WS over plain
+     * LocalSocket streams. libadb streams carry only the single reverse command, so
+     * the lost-second-write defect never touches the data path. DURABLE FINDING: the
+     * reverse tunnel bypasses the write defect entirely; a candidate production
+     * transport for COK-48.3.
+     */
+    private fun reverseTest(ops: SpikeOps): String {
+        val forwardName = "cok48_cdp_probe"
+        val stream = ops.manager.openStream("reverse:localabstract:$forwardName")
+        stream.openOutputStream().use { out ->
+            out.write("localabstract:${SpikeOps.DEVTOOLS_SOCKETS.first()}".toByteArray(Charsets.UTF_8))
+        }
+        // adbd replies "OKAY" and keeps the stream open: read exactly the 4-byte
+        // status instead of waiting for EOF (which never comes)
+        val input = stream.openInputStream()
+        val status = ByteArray(4)
+        var got = 0
+        while (got < status.size) {
+            val b = input.read()
+            if (b < 0) break
+            status[got++] = b.toByte()
+        }
+        stream.close()
+        val reverseReply = String(status, 0, got, Charsets.UTF_8).trim()
+        if (!reverseReply.startsWith("OKAY")) {
+            return "reverse failed: ${reverseReply.take(120)}"
+        }
+        // now the tunnel: connect to our own abstract socket, adbd relays to Chrome
+        val sock = android.net.LocalSocket()
+        sock.connect(android.net.LocalSocketAddress(forwardName, android.net.LocalSocketAddress.Namespace.ABSTRACT))
+        sock.soTimeout = 8000
+        val sin = sock.inputStream
+        val sout = sock.outputStream
+        sout.write("GET /json/version HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".toByteArray(Charsets.UTF_8))
+        val response = CdpWire.readHttpResponse(sin)
+        sock.close()
+        return "reverse OK [$reverseReply]; version status=${response.first}; body=${response.second.take(120)}"
+    }
+
+    /** Discriminator: libadb multi-write against adbd's own echo service. Write A,
+     * read echo, write B, read echo. If B echoes, multi-write works and the loss is
+     * specific to the localabstract relay; if not, libadb itself loses writes. */
+    private fun echoTest(ops: SpikeOps): String {
+        val stream = ops.manager.openStream("shell:cat")
+        val input = stream.openInputStream()
+        val output = stream.openOutputStream()
+        val out = mutableListOf<String>()
+        for ((name, payload) in listOf("A" to "first-write-echo", "B" to "second-write-echo")) {
+            output.write(payload.toByteArray(Charsets.UTF_8))
+            output.flush()
+            val buf = ByteArray(payload.length)
+            var got = 0
+            while (got < buf.size) {
+                val b = input.read()
+                if (b < 0) break
+                buf[got++] = b.toByte()
+            }
+            out.add("$name: sent=${payload.length} echoed=${String(buf, 0, got, Charsets.UTF_8)}")
+        }
+        stream.close()
+        return out.joinToString("; ")
+    }
+
+    /** Fixture probe variant that never touches the browser socket: attaches to an
+     * existing page with the shared selection policy and drives it with spaced CDP
+     * commands (Session transport: the abandoned long-lived-session experiment). */
+    private fun fixturePageProbe(ops: SpikeOps): String {
+        val target = ops.newTabPage()
+        val fixture = FixtureSite.start()
+        val session = try {
+            CdpWire.openSession(ops::openDevTools, target)
+        } catch (e: Exception) {
+            fixture.stop() // do not strand the fixture listener on a failed upgrade
+            throw e
+        }
+        try {
+            session.call(1, "Page.enable")
+            session.call(2, "Page.navigate", JSONObject().put("url", fixture.url))
+            val loaded = session.awaitEvent("Page.loadEventFired")
+            val cookies = session.call(
+                3, "Network.getCookies",
+                JSONObject().put("urls", JSONArray().put(fixture.url)),
+            ).optJSONArray("cookies") ?: JSONArray()
+            return "page-socket fixture: load=${loaded != null} cookies=${cookies.length()} " +
+                "[${ops.summarizeCookies(cookies)}] on ${target.url.take(30)}"
+        } finally {
+            session.close()
+            fixture.stop()
+        }
+    }
+
+    /** Full spike sequence in one invocation: browser-endpoint-only fixture proof.
+     * The browser WS is the most robust endpoint on this ROM (page sockets deliver
+     * too when the desktop-proven one-shot ordering is used, as the 23:03/06:14
+     * rounds proved, but this sequence needs no page socket at all):
+     * Target.createTarget(url) + Storage.getCookies + closeTarget cover the whole
+     * proof on the browser endpoint alone. */
+    private fun driverRun(ops: SpikeOps): String {
+        val lines = mutableListOf<String>()
+        lines.add("connect: ${ops.manager.isConnected} host=${ops.manager.hostAddress}")
+        val browserPath = CdpWire.browserWsPath(ops::openDevTools)
+        lines.add("ver: ${runCatching { CdpWire.oneShot(ops::openDevTools, browserPath, 1, "Browser.getVersion").optString("product") }.getOrElse { "ERR ${it.message?.take(60)}" }}")
+        val fixture = FixtureSite.start()
+        try {
+            val targetId = runCatching {
+                CdpWire.oneShot(ops::openDevTools, browserPath, 2, "Target.createTarget",
+                    JSONObject().put("url", fixture.url)).optString("targetId")
+            }.getOrElse { null }?.takeIf { it.length >= 10 }
+            lines.add("tab: ${targetId?.take(12) ?: "CREATE FAILED"}")
+            if (targetId != null) {
+                // Chrome Android defers background tab loads: activate so the
+                // fixture page actually navigates and sets its cookies
+                runCatching {
+                    CdpWire.oneShot(ops::openDevTools, browserPath, 5, "Target.activateTarget",
+                        JSONObject().put("targetId", targetId))
+                }
+            }
+            Thread.sleep(2500)
+            val store = runCatching {
+                CdpWire.oneShot(ops::openDevTools, browserPath, 3, "Storage.getCookies")
+                    .optJSONArray("cookies") ?: JSONArray()
+            }
+            if (store.isFailure) {
+                // a transport failure here is NOT an empty store; report it as the error
+                lines.add("store=ERR: ${store.exceptionOrNull()?.message?.take(80)}")
+            } else {
+                val cookies = store.getOrNull()!!
+                val fixtureNames = mutableListOf<String>()
+                var hidden = false
+                for (i in 0 until cookies.length()) {
+                    val c = cookies.getJSONObject(i)
+                    if (c.optString("domain") == "127.0.0.1") {
+                        fixtureNames.add(c.optString("name"))
+                        if (c.optString("name") == FixtureSite.HIDDEN_COOKIE && c.optBoolean("httpOnly")) hidden = true
+                    }
+                }
+                lines.add("store=${cookies.length()} fixtureCookies=${fixtureNames.joinToString("|")} HttpOnly read: $hidden")
+            }
+            if (targetId != null) {
+                runCatching { CdpWire.closeTab(ops::openDevTools, browserPath, targetId) }
+            }
+        } finally {
+            fixture.stop()
+        }
+        return lines.joinToString(" || ")
+    }
+}

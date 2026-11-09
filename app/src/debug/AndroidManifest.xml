@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- COK-48.1 spike entry points: debug builds only, never merged into release.
+     Distinct applicationId (.spike) so it installs alongside the real app.
+     SpikeDriverReceiver is exported ON PURPOSE so adb shell broadcasts can drive
+     the proof without screen taps; this exists only in the throwaway spike
+     package and never in the production source set. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name="com.cookiesextractor.app.spike.SpikeActivity"
+            android:exported="true"
+            android:label="COK-48.1 Spike">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name="com.cookiesextractor.app.spike.SpikeDriverActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <receiver
+            android:name="com.cookiesextractor.app.spike.SpikeDriverReceiver"
+            android:exported="true" />
+
+        <!-- Foreground service driver: keeps the Settings pairing dialog resumed while
+             the app pairs. Exported is deliberate, debug spike package only. -->
+        <service
+            android:name="com.cookiesextractor.app.spike.SpikeDriverService"
+            android:exported="true"
+            android:foregroundServiceType="dataSync" />
+    </application>
+
+    <!-- spike-only: the foreground service type API 34+ requires -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+
+</manifest>
