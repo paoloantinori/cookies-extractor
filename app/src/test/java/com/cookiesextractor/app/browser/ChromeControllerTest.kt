@@ -438,6 +438,17 @@ class ChromeControllerTest {
         scriptList(tabJson("T1", url))
     }
 
+    /** The peer ANSWERS the read with a CDP error object: the channel works,
+     *  so the refusal must be typed and the selection must stay live. */
+    private fun FakeCdpPeer.scriptReadError() {
+        scriptList(tabJson("T1", pageUrl))
+        scripts += upgrade101() + WsFrames.encodeServerText(
+            """{"id":4,"error":{"code":-32601,"message":"'Network.getCookies' wasn't found"}}"""
+                .toByteArray(Charsets.UTF_8),
+        )
+        scriptList(tabJson("T1", pageUrl))
+    }
+
     @Test
     fun readCookiesWritesExactlyTheAuthorizedUrlsOnTheWireAndReturnsTheExport() {
         val peer = FakeCdpPeer().apply {
@@ -496,6 +507,22 @@ class ChromeControllerTest {
         assertEquals(ChromeFailure.ReadRefused(ExportRefusal.PartitionedCookies(1)), failure)
         assertSame("a refused answer invalidates the payload, not the selection", selected, c.currentSelection())
         assertEquals("every scripted exchange ran before the refusal", 8, peer.writes.size)
+    }
+
+    @Test
+    fun readCookiesCdpErrorAnswerIsARefusalNotChannelLoss() {
+        val peer = FakeCdpPeer().apply {
+            scriptSelectedState(url = pageUrl)
+            scriptReadError()
+        }
+        val c = controller(peer)
+        val selected = c.select("T1")
+        val failure = failureOf { c.readCookies(selected, emptyList()) }
+        assertEquals(
+            ChromeFailure.ReadRefused(ExportRefusal.CdpError(-32601, "'Network.getCookies' wasn't found")),
+            failure,
+        )
+        assertSame("a peer error answer is not a channel loss", selected, c.currentSelection())
     }
 
     @Test

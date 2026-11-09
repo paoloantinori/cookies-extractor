@@ -1,8 +1,7 @@
 package com.cookiesextractor.app.browser
 
+import com.cookiesextractor.app.CookieCollector
 import com.cookiesextractor.app.ShareTemplate
-import java.net.URI
-import java.net.URISyntaxException
 
 /**
  * Browser-side share composition (COK-48.4 unit 2, AC6): renders the share
@@ -24,14 +23,8 @@ object BrowserShareComposer {
         return ShareTemplate.render(template, ShareTemplate.shareContextMap(payload, url, title, hostOf(url)))
     }
 
-    /** java.net.URI is the pure-JVM host read with the same empty fallback as
-     * the WebView path's Uri.parse(url).host.orEmpty(), with one known
-     * difference: URI answers a null host for underscore-bearing authorities
-     * where android.net.Uri is laxer, so {host} can legitimately differ
-     * between the two flows on such urls. */
-    private fun hostOf(url: String): String = try {
-        URI(url).host ?: ""
-    } catch (e: URISyntaxException) {
-        ""
-    }
+    /** The one shared host parser (never throws, tolerant of underscore-bearing
+     * authorities where java.net.URI answers null), so {host} renders the same
+     * on the Chrome path as on the WebView path. */
+    private fun hostOf(url: String): String = CookieCollector.hostFromUrl(url) ?: ""
 }

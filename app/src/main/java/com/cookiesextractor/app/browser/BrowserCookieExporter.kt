@@ -27,6 +27,10 @@ sealed interface ExportRefusal {
     /** The WebView flow shares nothing when the jar is empty; unit 2 maps this the same way. */
     data class NoCookies(val requestedUrlCount: Int) : ExportRefusal
 
+    /** The peer ANSWERED with a CDP error object (the channel works): bounded
+     * code and message, same vocabulary as every other answer-side refusal. */
+    data class CdpError(val code: Int, val message: String) : ExportRefusal
+
     data class PartitionedCookies(val count: Int) : ExportRefusal
 
     data class OverBroadDomains(val count: Int) : ExportRefusal
@@ -37,6 +41,10 @@ sealed interface ExportRefusal {
 }
 
 sealed interface ExportResult {
+    /** A successful export. [flatCookieCount] 0 with a non-empty structured
+     * payload is a legitimate state, not a bug: the page jar was empty and
+     * only the opted-in extras contributed; callers that share the flat text
+     * must check the count (the WebView flow shares nothing on an empty jar). */
     data class Exported(
         val structuredJson: String,
         val flatText: String,
@@ -53,6 +61,7 @@ val ExportRefusal.message: String
         is ExportRefusal.InvalidUrls -> "authorized url rejected: $reason"
         is ExportRefusal.MalformedAnswer -> "malformed cdp answer: $detail"
         is ExportRefusal.NoCookies -> "no cookies returned for $requestedUrlCount authorized urls"
+        is ExportRefusal.CdpError -> "cdp error $code: $message"
         is ExportRefusal.PartitionedCookies -> "$count partitioned cookies cannot be represented in the version-2 share"
         is ExportRefusal.OverBroadDomains -> "$count cookie domains are over-broad public suffixes"
         is ExportRefusal.UnauthorizedCookies -> "$count cookies match none of the authorized urls"

@@ -245,7 +245,18 @@ class ChromeController(private val client: CdpClient, private val generation: ()
         val wsPath = resolveTabWsPath(selection)
         ensureGeneration(g)
         val answer = exchanging {
-            client.command(wsPath, "Network.getCookies", JSONObject().put("urls", JSONArray(authorized.urls)))
+            try {
+                client.command(wsPath, "Network.getCookies", JSONObject().put("urls", JSONArray(authorized.urls)))
+            } catch (e: CdpClientException) {
+                // a CDP error object is the peer ANSWERING: channel and tab are
+                // fine, so it is a typed read refusal, never a channel loss
+                // (the ReadRefused contract keeps the selection live for retry)
+                val failure = e.failure
+                if (failure is CdpFailure.CdpError) {
+                    throw refused(ExportRefusal.CdpError(failure.code, failure.message))
+                }
+                throw e
+            }
         }
         val snapshot = verify(selection)
         val cookies = answer.optJSONArray("cookies")

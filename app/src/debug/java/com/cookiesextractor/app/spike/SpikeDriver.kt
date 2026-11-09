@@ -1,5 +1,6 @@
 package com.cookiesextractor.app.spike
 
+import com.cookiesextractor.app.browser.BrowserCookieExporter
 import com.cookiesextractor.app.browser.ChromeController
 import com.cookiesextractor.app.browser.ChromeControllerException
 import com.cookiesextractor.app.browser.Extractability
@@ -153,7 +154,7 @@ object SpikeDriver {
             ACTION_COOKIE_EXPORT -> {
                 // shell-side hygiene only; readCookies re-validates every entry for real
                 val extraList = extras.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-                val badExtra = extraList.firstOrNull { !it.startsWith("http://", true) && !it.startsWith("https://", true) }
+                val badExtra = extraList.firstOrNull { BrowserCookieExporter.checkUrl(it) != null }
                 when {
                     targetId.isBlank() -> "cookieExport: need --es targetId"
                     badExtra != null -> "cookieExport: bad --es extras (comma-separated absolute http/https urls)"
