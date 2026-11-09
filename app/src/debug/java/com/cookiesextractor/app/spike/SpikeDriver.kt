@@ -148,7 +148,13 @@ object SpikeDriver {
         val states = StringBuilder()
         val terminal = java.util.concurrent.CountDownLatch(1)
         fun onState(state: com.cookiesextractor.app.localadb.LocalAdbState) {
-            synchronized(states) { states.append(state.javaClass.simpleName).append(" > ") }
+            // Failed carries the typed cause; the name alone hides the round's answer
+            val label = if (state is com.cookiesextractor.app.localadb.LocalAdbState.Failed) {
+                "Failed(${state.reason})"
+            } else {
+                state.javaClass.simpleName
+            }
+            synchronized(states) { states.append(label).append(" > ") }
             when (state) {
                 is com.cookiesextractor.app.localadb.LocalAdbState.Connected,
                 is com.cookiesextractor.app.localadb.LocalAdbState.Failed,
