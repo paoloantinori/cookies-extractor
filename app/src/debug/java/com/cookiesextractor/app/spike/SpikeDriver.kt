@@ -384,12 +384,14 @@ object SpikeDriver {
         // keeps every generation check passing
         val controller = ChromeController(client) { 0L }
         try {
-            controller.list().forEach { t ->
+            // verdict lines first, tab lines appended last: logd truncates long
+            // messages, and a truncated tab list beats a truncated verdict
+            val tabLines = controller.list().map { t ->
                 val mark = when (val e = t.extractability) {
                     is Extractability.Extractable -> "extractable"
                     is Extractability.NotExtractable -> "not: ${e.reason}"
                 }
-                lines.add("tab ${t.targetId.take(8)} $mark ${t.url.take(40)} :: ${t.title.take(30)}")
+                "tab ${t.targetId.take(8)} $mark ${t.url.take(40)} :: ${t.title.take(30)}"
             }
             val selection = controller.select(targetId)
             lines.add("selected ${selection.targetId.take(8)} ${selection.url.take(40)} :: ${selection.title.take(30)}")
@@ -399,6 +401,7 @@ object SpikeDriver {
                 val snapshot = controller.verify(landed)
                 lines.add("verified ${snapshot.targetId.take(8)} ${snapshot.url.take(40)} :: ${snapshot.title.take(30)}")
             }
+            lines.addAll(tabLines)
         } catch (e: ChromeControllerException) {
             lines.add("FAILED ${e.failure.javaClass.simpleName}: ${e.message}")
         }

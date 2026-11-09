@@ -168,6 +168,22 @@ class CdpClientTest {
     }
 
     @Test
+    fun peerThatNeverClosesStillAnswersFromTheLandedBytes() {
+        val peer = FakeCdpPeer().apply {
+            silentStreams += 0
+            scripts += upgrade101() + cdpResult(1, """{"value":"landed"}""")
+        }
+        val config = CdpClient.Config(drainTimeoutMs = 200)
+        val start = System.nanoTime()
+        assertEquals(
+            "landed",
+            client(peer, config).command(wsPath, "Runtime.evaluate").getString("value"),
+        )
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000
+        assertTrue("took ${elapsedMs}ms", elapsedMs < 2000)
+    }
+
+    @Test
     fun silentHandshakeTimesOutBounded() {
         val peer = FakeCdpPeer().apply { silentStreams += 0 }
         val config = CdpClient.Config(drainTimeoutMs = 150)

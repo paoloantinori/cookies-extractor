@@ -176,8 +176,8 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
             if (params != null) message.put("params", params)
             output.write(WsFrames.encodeClientText(message.toString().toByteArray(Charsets.UTF_8)))
             output.flush()
-            val drained = drainResponse(raw.input(), watchdog)
-            parseMatchedResponse(drained, id)
+            val (drained, aborted) = drainResponse(raw.input(), watchdog)
+            parseMatchedResponse(drained, id, aborted)
         }
     }
 
@@ -256,14 +256,19 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
     }
 
     /**
-     * The device peer closes ~1ms after answering and giant frames arrive as
-     * many split writes, so everything is drained to EOF (bounded) and parsed
-     * offline from the buffer, exactly like the spike's oneShot.
+     * The device peer answers but does not always close the stream (measured on
+     * the target phone: exchanges complete, the close can lag by seconds or
+     * never arrive), so everything is drained until EOF or the watchdog and
+     * then parsed offline from the buffer, exactly like the spike's oneShot:
+     * a watchdog-closed drain is a normal end, and the landed bytes are the
+     * answer candidates. Returns the buffer plus whether the drain was aborted
+     * (watchdog close or stream error) rather than ended at EOF.
      */
-    private fun drainResponse(input: InputStream, watchdog: Watchdog): ByteArray {
+    private fun drainResponse(input: InputStream, watchdog: Watchdog): Pair<ByteArray, Boolean> {
         val buffer = ByteArrayOutputStream()
         val chunk = ByteArray(DRAIN_CHUNK)
         var hitCap = false
+        var aborted = false
         try {
             var total = 0
             while (total < config.maxTotalBytes) {
@@ -274,13 +279,14 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
             }
             hitCap = total >= config.maxTotalBytes
         } catch (e: Exception) {
-            // watchdog close or peer abort: the checks below and the offline parse sort out which
+            // watchdog close or peer abort: the landed bytes may still hold the
+            // complete answer, the offline parse decides
+            aborted = true
         }
-        if (watchdog.fired) throw CdpClientException(CdpFailure.DrainTimeout(config.drainTimeoutMs))
         if (hitCap) throw CdpClientException(
             CdpFailure.MessageTooLarge(config.maxTotalBytes.toLong(), config.maxTotalBytes),
         )
-        return buffer.toByteArray()
+        return buffer.toByteArray() to aborted
     }
 
     /**
@@ -314,18 +320,32 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
         }
     }
 
-    private fun parseMatchedResponse(bytes: ByteArray, id: Int): JSONObject {
-        if (bytes.isEmpty()) throw CdpClientException(CdpFailure.ClosedBeforeResponse)
+    /**
+     * Offline parse for the matched id. [aborted] says the drain ended on the
+     * watchdog or a stream error instead of EOF: a complete matched answer in
+     * the buffer still succeeds (the budget bought the answer, only the peer's
+     * close did not arrive), while an incomplete one means the budget ran out
+     * before the response did, which is the DrainTimeout cause. EOF-ended
+     * drains keep the close-vs-mid-frame vocabulary.
+     */
+    private fun parseMatchedResponse(bytes: ByteArray, id: Int, aborted: Boolean): JSONObject {
+        if (bytes.isEmpty()) throw CdpClientException(
+            if (aborted) CdpFailure.DrainTimeout(config.drainTimeoutMs) else CdpFailure.ClosedBeforeResponse,
+        )
         enforceFrameBudget(bytes)
-        // offline parse after EOF: a ping in the buffer gets its pong written to
-        // a dead sink, the stream is already unresponsive by construction
+        // offline parse after the drain end: a ping in the buffer gets its pong
+        // written to a dead sink, the stream is already unresponsive by construction
         val reader = WsFrames.MessageReader(ByteArrayInputStream(bytes), ByteArrayOutputStream())
         while (true) {
             val text = try {
                 reader.nextMessage()
             } catch (e: EOFException) {
-                throw CdpClientException(CdpFailure.MidFrameEof(bytes.size))
-            } ?: throw CdpClientException(CdpFailure.ClosedBeforeResponse)
+                throw CdpClientException(
+                    if (aborted) CdpFailure.DrainTimeout(config.drainTimeoutMs) else CdpFailure.MidFrameEof(bytes.size),
+                )
+            } ?: throw CdpClientException(
+                if (aborted) CdpFailure.DrainTimeout(config.drainTimeoutMs) else CdpFailure.ClosedBeforeResponse,
+            )
             val parsed = try {
                 JSONObject(text)
             } catch (e: JSONException) {
