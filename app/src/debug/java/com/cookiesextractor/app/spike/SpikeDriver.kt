@@ -1,5 +1,7 @@
 package com.cookiesextractor.app.spike
 
+import com.cookiesextractor.app.cdp.WsFrames
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri

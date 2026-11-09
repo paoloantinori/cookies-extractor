@@ -1,5 +1,7 @@
 package com.cookiesextractor.app.spike
 
+import com.cookiesextractor.app.cdp.WsFrames
+
 import android.util.Log
 import io.github.muntashirakon.adb.AdbStream
 import org.json.JSONArray

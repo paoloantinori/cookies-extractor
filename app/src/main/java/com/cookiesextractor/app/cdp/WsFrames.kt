@@ -1,4 +1,4 @@
-package com.cookiesextractor.app.spike
+package com.cookiesextractor.app.cdp
 
 import java.io.ByteArrayOutputStream
 import java.io.InputStream

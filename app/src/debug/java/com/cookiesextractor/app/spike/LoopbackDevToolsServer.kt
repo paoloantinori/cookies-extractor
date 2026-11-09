@@ -1,5 +1,7 @@
 package com.cookiesextractor.app.spike
 
+import com.cookiesextractor.app.cdp.WsFrames
+
 import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.util.Base64
