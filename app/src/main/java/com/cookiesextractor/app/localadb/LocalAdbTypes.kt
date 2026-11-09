@@ -1,0 +1,127 @@
+package com.cookiesextractor.app.localadb
+
+/**
+ * COK-48.2 domain types for the local ADB connection: pure Kotlin, no Android and
+ * no ADB-library imports, so the whole state machine is unit-testable and the
+ * release variant carries zero new dependencies. The transport and identity-store
+ * boundaries are implemented by adapters (the libadb one lives in the debug source
+ * set until the fork ships from a reproducible repository).
+ */
+sealed interface LocalAdbState {
+    /** Nothing has ever been attempted, or everything was torn down. */
+    object Idle : LocalAdbState
+
+    /** A user-initiated pairing is in flight. */
+    object Pairing : LocalAdbState
+
+    /** Pairing succeeded (identity exists, peer pinned) but NO connection was
+     * established: doc-1's contract "Paired non equivale a Connected". */
+    object Paired : LocalAdbState
+
+    /** A user-initiated connection attempt is in flight against [host]. */
+    data class Connecting(val host: String) : LocalAdbState
+
+    /** Connected and usable: the only state a session may report as ready. */
+    data class Connected(val host: String, val peerId: String) : LocalAdbState
+
+    /** The user explicitly disconnected; nothing is ready. */
+    object Disconnected : LocalAdbState
+
+    /** The last operation failed; nothing is ready. */
+    data class Failed(val reason: LocalAdbFailure) : LocalAdbState
+}
+
+/** Bounded, distinct failure causes (COK-48.2 AC5): one per misconfiguration. */
+sealed interface LocalAdbFailure {
+    data class InvalidPort(val port: Int) : LocalAdbFailure
+
+    data class InvalidPairingArguments(val port: Int, val codeLength: Int) : LocalAdbFailure
+
+    /** No usable stored identity: the user must pair first. */
+    object NoIdentity : LocalAdbFailure
+
+    /** Stored identity exists but cannot be read (corrupt or unreadable storage). */
+    object CorruptIdentity : LocalAdbFailure
+
+    /** The peer's advertised identity differs from the pinned one. */
+    data class PeerChanged(val pinned: String, val seen: String) : LocalAdbFailure
+
+    /** The transport answered without error but no connection exists (wrong port,
+     * wireless debugging off): distinct from a thrown transport error. */
+    object NotEstablished : LocalAdbFailure
+
+    /** A connection exists but the transport cannot name the peer: pinning is
+     * impossible, so the connection is refused rather than pinned as "unknown". */
+    object PeerUnidentifiable : LocalAdbFailure
+
+    /** The connection stack is fine but local persistence failed (pin or identity
+     * write): distinct from transport faults. */
+    object Storage : LocalAdbFailure
+
+    /** Transport-level error (class name plus bounded message; never protocol bytes). */
+    data class Transport(val kind: String, val message: String) : LocalAdbFailure
+}
+
+/** The app's own ADB client identity: key material and certificate. */
+class LocalAdbIdentity(val privateKeyPkcs8: ByteArray, val certificatePem: String) {
+    override fun equals(other: Any?): Boolean =
+        other is LocalAdbIdentity && privateKeyPkcs8.contentEquals(other.privateKeyPkcs8) && certificatePem == other.certificatePem
+
+    override fun hashCode(): Int = privateKeyPkcs8.contentHashCode() * 31 + certificatePem.hashCode()
+}
+
+/** Result of loading the stored identity: absent and corrupt are distinct outcomes. */
+sealed interface IdentityLoadResult {
+    data class Present(val identity: LocalAdbIdentity) : IdentityLoadResult
+
+    object Absent : IdentityLoadResult
+
+    object Corrupt : IdentityLoadResult
+}
+
+/**
+ * The transport boundary the connector drives. Implementations must be safe to
+ * call from a single background executor thread; [disconnect] must additionally be
+ * safe to call from any thread (it is the engine's cancel lever). [peerId] returns
+ * the peer's advertised identity (for wireless debugging, the adbd key hash from
+ * the mDNS service name) after a successful connect, or null before one.
+ */
+interface LocalAdbTransport {
+    /** Pairs with the same device's adbd (the adapter owns endpoint enumeration)
+     * and returns the peer id; throws on transport error, false is not an option. */
+    @Throws(Exception::class)
+    fun pair(port: Int, pairingCode: String): String
+
+    /** Connects via mDNS auto-discovery of the same device's adbd; true when
+     * established, false when no adbd answered (a port-specific loopback mode
+     * joins with the manual-port UI task). */
+    @Throws(Exception::class)
+    fun connectAuto(): Boolean
+
+    /** The identity the currently connected peer advertised, or null. */
+    fun peerId(): String?
+
+    /** Closes everything: the engine's only cancellation and teardown lever. */
+    fun disconnect()
+}
+
+/**
+ * Storage boundary for the identity and the pinned peer. Implementations must
+ * never log values and must keep the material out of backups and shared storage.
+ */
+interface LocalAdbIdentityStore {
+    fun load(): IdentityLoadResult
+
+    // NOTE no store(): adapters own the identity bytes; the engine only gates on
+    // presence, pins the peer and forgets. Whoever materializes an identity calls
+    // the concrete store class directly.
+
+    /** Stores or replaces the pinned peer identity. */
+    fun storePeerPin(peerId: String)
+
+    /** The pinned peer identity, or null when nothing was ever pinned. */
+    fun peerPin(): String?
+
+    /** Deletes identity and pin; safe when nothing is stored. */
+    fun forget()
+}

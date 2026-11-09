@@ -36,6 +36,9 @@ object SpikeDriver {
     const val ACTION_CLEANUP = "cookies.spike.CLEANUP"
     const val ACTION_DISCONNECT = "cookies.spike.DISCONNECT"
     const val ACTION_DRIVER_RUN = "cookies.spike.DRIVER_RUN"
+    const val ACTION_ENGINE_PAIR = "cookies.spike.ENGINE_PAIR"
+    const val ACTION_ENGINE_CONNECT = "cookies.spike.ENGINE_CONNECT"
+    const val ACTION_ENGINE_FORGET = "cookies.spike.ENGINE_FORGET"
     const val ACTION_FORGET = "cookies.spike.FORGET"
     const val ACTION_STATUS = "cookies.spike.STATUS"
     const val EXTRA_PORT = "port"
@@ -106,10 +109,54 @@ object SpikeDriver {
             ACTION_DRIVER_RUN -> {
                 ops.ensureConnected(port); driverRun(ops)
             }
+            // no pre-validation: the engine's own reject() publishes the canonical
+            // InvalidPort/InvalidPairingArguments states, which the report shows
+            ACTION_ENGINE_PAIR -> engineCheck(appContext, EngineStep.PAIR, port, code)
+            ACTION_ENGINE_CONNECT -> engineCheck(appContext, EngineStep.CONNECT, port, code)
+            ACTION_ENGINE_FORGET -> engineCheck(appContext, EngineStep.FORGET, port, code)
             else -> "unknown action $action"
         }
     } catch (e: Exception) {
         "${e.javaClass.simpleName}: ${e.message?.take(200) ?: "no message"}"
+    }
+
+    private enum class EngineStep { PAIR, CONNECT, FORGET }
+
+    /** COK-48.2 device round: drives the production engine (main source set) through
+     * the debug libadb adapter, logging the observed state transitions. The report
+     * waits for the engine's own terminal state (latch), so it observes engine
+     * vocabulary instead of racing its executor; nothing sensitive is logged. */
+    private fun engineCheck(context: Context, step: EngineStep, port: Int, code: String): String {
+        val transport = LibadbEngineTransport(context)
+        val states = StringBuilder()
+        val terminal = java.util.concurrent.CountDownLatch(1)
+        fun onState(state: com.cookiesextractor.app.localadb.LocalAdbState) {
+            synchronized(states) { states.append(state.javaClass.simpleName).append(" > ") }
+            when (state) {
+                is com.cookiesextractor.app.localadb.LocalAdbState.Connected,
+                is com.cookiesextractor.app.localadb.LocalAdbState.Failed,
+                com.cookiesextractor.app.localadb.LocalAdbState.Disconnected,
+                com.cookiesextractor.app.localadb.LocalAdbState.Paired,
+                com.cookiesextractor.app.localadb.LocalAdbState.Idle,
+                -> terminal.countDown()
+                else -> Unit
+            }
+        }
+        val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val connector = com.cookiesextractor.app.localadb.LocalAdbConnector(
+            transport, transport.identityStore(), pool, ::onState,
+        )
+        try {
+            when (step) {
+                EngineStep.PAIR -> connector.pair(port, code)
+                EngineStep.CONNECT -> connector.connect()
+                EngineStep.FORGET -> connector.forget()
+            }
+            terminal.await(60, java.util.concurrent.TimeUnit.SECONDS) // pairAuto may cycle several hosts at 15s timeout each
+            return "engine[${step.name}]: ${synchronized(states) { states.toString() }}ready=${connector.isReady()} gen=${connector.generationCount()}"
+        } finally {
+            pool.shutdown()
+        }
     }
 
     /** Client-vs-server discrimination: run the CDP call against the on-device fake

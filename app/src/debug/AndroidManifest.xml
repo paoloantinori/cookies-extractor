@@ -36,7 +36,9 @@
             android:foregroundServiceType="dataSync" />
     </application>
 
-    <!-- spike-only: the foreground service type API 34+ requires -->
+    <!-- spike-only: the foreground service driver needs both the base permission
+         (startForeground is a SecurityException without it) and the API 34+ type -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
 
