@@ -1,5 +1,8 @@
 package com.cookiesextractor.app.spike
 
+import com.cookiesextractor.app.browser.ChromeController
+import com.cookiesextractor.app.browser.ChromeControllerException
+import com.cookiesextractor.app.browser.Extractability
 import com.cookiesextractor.app.cdp.WsFrames
 
 import android.content.Context
@@ -43,19 +46,21 @@ object SpikeDriver {
     const val ACTION_ENGINE_FORGET = "cookies.spike.ENGINE_FORGET"
     const val ACTION_FORGET = "cookies.spike.FORGET"
     const val ACTION_STATUS = "cookies.spike.STATUS"
+    const val ACTION_PROD_STACK = "cookies.spike.PROD_STACK"
     const val EXTRA_PORT = "port"
     const val EXTRA_CODE = "code"
     const val EXTRA_URL = "url"
+    const val EXTRA_TARGET_ID = "targetId"
 
     /** Actions that need an ADB connection before their op runs. */
     private val NEEDS_CONNECTION = setOf(
         ACTION_TARGETS, ACTION_WS_TEST, ACTION_LOOPBACK_TEST, ACTION_ECHO_TEST, ACTION_REVERSE_TEST,
         ACTION_FIXTURE, ACTION_FIXTURE_PAGE, ACTION_HTTPS, ACTION_COOKIE_SET, ACTION_READ_COOKIES,
-        ACTION_CLEANUP, ACTION_DRIVER_RUN,
+        ACTION_CLEANUP, ACTION_DRIVER_RUN, ACTION_PROD_STACK,
     )
 
     /** Runs one action and returns the sanitized report line. Never throws. */
-    fun dispatch(context: Context, action: String, port: Int, code: String, url: String): String = try {
+    fun dispatch(context: Context, action: String, port: Int, code: String, url: String, targetId: String): String = try {
         val appContext = context.applicationContext
         val ops = SpikeOps(appContext)
         when (action) {
@@ -110,6 +115,16 @@ object SpikeDriver {
             }
             ACTION_DRIVER_RUN -> {
                 ops.ensureConnected(port); driverRun(ops)
+            }
+            ACTION_PROD_STACK -> {
+                // shell-side hygiene only; ChromeController re-validates at the boundary
+                if (targetId.isBlank()) {
+                    "prodStack: need --es targetId"
+                } else if (url.isNotEmpty() && !url.startsWith("http://", true) && !url.startsWith("https://", true)) {
+                    "prodStack: bad --es url (absolute http/https required)"
+                } else {
+                    ops.ensureConnected(); prodStack(ops, targetId, url)
+                }
             }
             // no pre-validation: the engine's own reject() publishes the canonical
             // InvalidPort/InvalidPairingArguments states, which the report shows
@@ -348,6 +363,44 @@ object SpikeDriver {
             }
         } finally {
             fixture.stop()
+        }
+        return lines.joinToString(" || ")
+    }
+
+    /**
+     * COK-48.3 unit 4a device proof: the production CdpClient/ChromeController
+     * stack over the spike's libadb fork, one action run = list + select, plus
+     * navigate + verify when --es url is present. Each controller op is several
+     * one-shot exchanges at the 800ms device gap, so the full path is ~10
+     * exchanges (~4s typical, up to ~80s if every drain hits the 8s watchdog):
+     * drive it from the driver activity or service, the receiver's goAsync
+     * window is ~10s. No cookie reads here (COK-48.4); only the selected tab
+     * is ever addressed.
+     */
+    private fun prodStack(ops: SpikeOps, targetId: String, url: String): String {
+        val lines = mutableListOf<String>()
+        val client = AdbDevToolsTransport.client(ops.manager)
+        // proof stand-in: no BrowserSession lifecycle yet (COK-48.5), the constant
+        // keeps every generation check passing
+        val controller = ChromeController(client) { 0L }
+        try {
+            controller.list().forEach { t ->
+                val mark = when (val e = t.extractability) {
+                    is Extractability.Extractable -> "extractable"
+                    is Extractability.NotExtractable -> "not: ${e.reason}"
+                }
+                lines.add("tab ${t.targetId.take(8)} $mark ${t.url.take(40)} :: ${t.title.take(30)}")
+            }
+            val selection = controller.select(targetId)
+            lines.add("selected ${selection.targetId.take(8)} ${selection.url.take(40)} :: ${selection.title.take(30)}")
+            if (url.isNotEmpty()) {
+                val landed = controller.navigate(selection, url)
+                lines.add("landed ${landed.url.take(40)} :: ${landed.title.take(30)}")
+                val snapshot = controller.verify(landed)
+                lines.add("verified ${snapshot.targetId.take(8)} ${snapshot.url.take(40)} :: ${snapshot.title.take(30)}")
+            }
+        } catch (e: ChromeControllerException) {
+            lines.add("FAILED ${e.failure.javaClass.simpleName}: ${e.message}")
         }
         return lines.joinToString(" || ")
     }

@@ -45,6 +45,7 @@ class SpikeDriverService : Service() {
                 intent?.getIntExtra(SpikeDriver.EXTRA_PORT, -1) ?: -1,
                 intent?.getStringExtra(SpikeDriver.EXTRA_CODE).orEmpty(),
                 intent?.getStringExtra(SpikeDriver.EXTRA_URL).orEmpty(),
+                intent?.getStringExtra(SpikeDriver.EXTRA_TARGET_ID).orEmpty(),
             )
             Log.i(SpikeDriver.TAG, "$action -> $line")
             stopSelf()
