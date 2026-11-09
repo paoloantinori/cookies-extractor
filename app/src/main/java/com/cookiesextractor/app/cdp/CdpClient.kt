@@ -9,7 +9,6 @@ import java.io.EOFException
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.SecureRandom
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * COK-48.3 production CDP client: HTTP discovery plus id-matched commands over
@@ -119,7 +118,9 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
         }
     }
 
-    private val ids = AtomicInteger(0)
+    // plain counter: the class is single-thread by contract (KDoc); an atomic
+    // here would advertise a safety the class does not provide
+    private var nextId = 0
 
     fun listTargets(): List<CdpTargetInfo> {
         val body = exchange { raw, watchdog -> discoverBody(raw, watchdog, "list") }
@@ -164,7 +165,7 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
         if (!wsPath.startsWith(DEVTOOLS_PREFIX)) {
             throw CdpClientException(CdpFailure.UntrustedEndpoint(UntrustedReason.NON_DEVTOOLS_PATH))
         }
-        val id = ids.incrementAndGet()
+        val id = ++nextId
         return exchange { raw, watchdog ->
             val output = raw.output()
             output.write(handshakeRequest(wsPath).toByteArray(Charsets.UTF_8))
@@ -227,6 +228,9 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
             val b = input.read()
             if (b < 0) throw CdpClientException(CdpFailure.ClosedBeforeResponse)
             headerBytes.write(b)
+            if (headerBytes.size() > MAX_HEADER_BYTES) {
+                throw CdpClientException(CdpFailure.MalformedPeer("response header exceeds $MAX_HEADER_BYTES bytes"))
+            }
             lastFour = ((lastFour shl 8) or b) and 0xFFFFFFFF.toInt()
             if (lastFour == HEADER_TERMINATOR) break
         }
@@ -235,7 +239,7 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
             ?: throw CdpClientException(CdpFailure.MalformedPeer("empty response"))
         val status = statusLine.split(" ").getOrNull(1)?.toIntOrNull()
             ?: throw CdpClientException(CdpFailure.MalformedPeer("unparseable status line"))
-        val contentLength = Regex("(?i)content-length:\\s*(\\d+)")
+        val contentLength = CONTENT_LENGTH
             .find(headerText)?.groupValues?.get(1)?.toIntOrNull() ?: 0
         // The header is peer-controlled and OutOfMemoryError escapes every typed
         // catch here, so the declared body is bounded before the allocation, like
@@ -455,6 +459,11 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
         const val DRAIN_CHUNK = 16384
         const val MAX_ERROR_CHARS = 160
         const val HEADER_TERMINATOR = 0x0D0A0D0A.toInt()
+
+        /** Every peer-driven allocation is byte-bounded besides time-bounded; a
+         * DevTools response head is sub-KiB, so this cap is generous. */
+        const val MAX_HEADER_BYTES = 16 * 1024
+        val CONTENT_LENGTH = Regex("(?i)content-length:\\s*(\\d+)")
         const val BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
         val random = SecureRandom()
     }

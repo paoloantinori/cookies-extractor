@@ -40,13 +40,7 @@ class SpikeDriverService : Service() {
         val action = intent?.action ?: SpikeDriver.ACTION_STATUS
         val appContext = applicationContext
         SpikeDriverExec.execute {
-            val line = SpikeDriver.dispatch(
-                appContext, action,
-                intent?.getIntExtra(SpikeDriver.EXTRA_PORT, -1) ?: -1,
-                intent?.getStringExtra(SpikeDriver.EXTRA_CODE).orEmpty(),
-                intent?.getStringExtra(SpikeDriver.EXTRA_URL).orEmpty(),
-                intent?.getStringExtra(SpikeDriver.EXTRA_TARGET_ID).orEmpty(),
-            )
+            val line = SpikeDriver.dispatch(appContext, action, SpikeDriver.argsFrom(intent))
             Log.i(SpikeDriver.TAG, "$action -> $line")
             stopSelf()
         }

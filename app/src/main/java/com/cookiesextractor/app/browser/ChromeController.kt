@@ -132,7 +132,7 @@ private fun ChromeFailure.describe(): String = when (this) {
 class ChromeController(private val client: CdpClient, private val generation: () -> Long) {
 
     private var active: SelectedTab? = null
-    private var dropCause: DropCause? = null
+    private var dropCause: DropCause = DropCause.NONE
     private var browserWsPath: String? = null
 
     fun currentSelection(): SelectedTab? = active
@@ -153,7 +153,7 @@ class ChromeController(private val client: CdpClient, private val generation: ()
         if (reason != null) throw ChromeControllerException(ChromeFailure.TabNotSelectable(reason))
         exchanging { checkContextIsDefault(targetId) }
         ensureGeneration(g0)
-        dropCause = null
+        dropCause = DropCause.NONE
         return SelectedTab(targetId, target.url, target.title, g0).also { active = it }
     }
 
@@ -194,9 +194,7 @@ class ChromeController(private val client: CdpClient, private val generation: ()
         val landing = validateHttpUrl(landed.url)
         if (landing != null) {
             dropSelection(DropCause.LANDING_NOT_HTTP)
-            throw ChromeControllerException(
-                ChromeFailure.LandingNotHttp((landing as? UrlRejection.SchemeNotAllowed)?.scheme),
-            )
+            throw ChromeControllerException(ChromeFailure.LandingNotHttp(schemeOf(landed.url)))
         }
         return SelectedTab(selection.targetId, landed.url, landed.title, g).also { active = it }
     }
@@ -216,7 +214,7 @@ class ChromeController(private val client: CdpClient, private val generation: ()
 
     private fun guardLive(selection: SelectedTab) {
         val current = active
-            ?: throw ChromeControllerException(ChromeFailure.SelectionNotLive(dropCause ?: DropCause.NONE))
+            ?: throw ChromeControllerException(ChromeFailure.SelectionNotLive(dropCause))
         if (current != selection) throw ChromeControllerException(ChromeFailure.SelectionNotLive(DropCause.REPLACED))
     }
 
@@ -273,8 +271,9 @@ class ChromeController(private val client: CdpClient, private val generation: ()
     }
 
     private fun checkContextIsDefault(targetId: String) {
-        val path = browserWsPath
-            ?: throw ChromeControllerException(ChromeFailure.UnsupportedContext(ContextRejection.INDISTINGUISHABLE))
+        // internal invariant: select() ensures the identity first; a violation
+        // here is a bug, not a peer fault, and must not blame the peer
+        val path = browserWsPath ?: error("browser identity not ensured before the context check")
         val defaultId = client.command(path, "Target.getBrowserContexts")
             .optString("defaultBrowserContextId")
         val contextId = client.command(path, "Target.getTargetInfo", JSONObject().put("targetId", targetId))

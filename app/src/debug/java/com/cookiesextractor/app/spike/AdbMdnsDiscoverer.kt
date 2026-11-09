@@ -3,7 +3,6 @@ package com.cookiesextractor.app.spike
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
-import android.os.Build
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -23,7 +22,9 @@ class AdbMdnsDiscoverer(private val context: Context) {
     /** Bounded, sanitized failure; the engine maps it to a Transport failure. */
     class AdbMdnsException(message: String) : Exception(message)
 
-    data class Resolved(val serviceName: String, val serviceType: String, val port: Int, val host: String?)
+    /** Only the name and type are consumed: the pin needs the hash, nothing else.
+     *  Host and port come back with their consumer when one exists. */
+    data class Resolved(val serviceName: String, val serviceType: String)
 
     /**
      * Resolves the FIRST service of [serviceType] on the LAN. Only ever called
@@ -97,15 +98,8 @@ class AdbMdnsDiscoverer(private val context: Context) {
         return Resolved(
             serviceName = r.serviceName ?: "",
             serviceType = r.serviceType ?: "",
-            port = r.port,
-            host = hostAddress(r),
         )
     }
-
-    private fun hostAddress(info: NsdServiceInfo): String? =
-        // getHost presence verified against the installed platform jars only
-        // from API 33 down; nothing downstream needs the host to pin
-        if (Build.VERSION.SDK_INT >= 33) info.host?.hostAddress else null
 
     private companion object {
         const val TIMEOUT_MS = 4_000L

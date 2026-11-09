@@ -1,7 +1,5 @@
 package com.cookiesextractor.app.cdp
 
-import java.io.ByteArrayInputStream
-import java.io.EOFException
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -267,6 +265,26 @@ class CdpClientTest {
     }
 
     @Test
+    fun unterminatedHeaderPastTheByteCapFailsMalformedPeer() {
+        val flood = ("HTTP/1.1 200 OK\r\n" + "X-Pad: " + "a".repeat(20_000)).toByteArray(Charsets.UTF_8)
+        val peer = FakeCdpPeer().apply { scripts += flood }
+        val failure = assertFailsWithCdp { client(peer).listTargets() }.failure
+        assertTrue("was $failure", failure is CdpFailure.MalformedPeer)
+    }
+
+    @Test
+    fun userinfoInTheDescriptorHostIsExternalNotTrusted() {
+        // the inline host gate deliberately rejects userinfo-carrying authorities:
+        // a shared hostFromUrl-style helper would strip the userinfo and classify
+        // ws://attacker@localhost/... as trusted loopback
+        val peer = FakeCdpPeer().apply {
+            scripts += httpExchangeBytes(200, "OK", versionJson("ws://attacker@localhost/devtools/browser/X"))
+        }
+        val failure = assertFailsWithCdp { client(peer).browserWebSocketPath() }.failure
+        assertEquals(CdpFailure.UntrustedEndpoint(UntrustedReason.EXTERNAL_HOST), failure)
+    }
+
+    @Test
     fun discoveryFailureStatusIsTyped() {
         val peer = FakeCdpPeer().apply { scripts += httpExchangeBytes(500, "Server Error", "") }
         val failure = assertFailsWithCdp { client(peer).listTargets() }.failure
@@ -290,37 +308,4 @@ class CdpClientTest {
         .put("Browser", "Chrome/140.0.0.0")
         .put("webSocketDebuggerUrl", wsUrl)
         .toString()
-
-    private fun handshakeHeadEnd(raw: ByteArray): Int {
-        for (i in 0..raw.size - 4) {
-            if (raw[i] == 13.toByte() && raw[i + 1] == 10.toByte() &&
-                raw[i + 2] == 13.toByte() && raw[i + 3] == 10.toByte()
-            ) return i
-        }
-        return -1
-    }
-
-    private fun writtenHandshake(peer: FakeCdpPeer, index: Int): String {
-        val raw = peer.writes[index].toByteArray()
-        val headEnd = handshakeHeadEnd(raw)
-        assertTrue("client wrote no complete request head", headEnd >= 0)
-        return String(raw, 0, headEnd + 4, Charsets.UTF_8)
-    }
-
-    private fun writtenFrames(peer: FakeCdpPeer, index: Int): List<WsFrames.Frame> {
-        val raw = peer.writes[index].toByteArray()
-        val headEnd = handshakeHeadEnd(raw)
-        assertTrue("client wrote no complete request head", headEnd >= 0)
-        val stream = ByteArrayInputStream(raw, headEnd + 4, raw.size - headEnd - 4)
-        val frames = mutableListOf<WsFrames.Frame>()
-        while (true) {
-            val frame = try {
-                WsFrames.readServerFrame(stream)
-            } catch (e: EOFException) {
-                break
-            }
-            frames.add(frame)
-        }
-        return frames
-    }
 }

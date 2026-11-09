@@ -52,6 +52,21 @@ object SpikeDriver {
     const val EXTRA_URL = "url"
     const val EXTRA_TARGET_ID = "targetId"
 
+    /** Every driver extra in one place: the next --es lands here, not in four files. */
+    data class DriverArgs(
+        val port: Int = -1,
+        val code: String = "",
+        val url: String = "",
+        val targetId: String = "",
+    )
+
+    fun argsFrom(intent: Intent?): DriverArgs = DriverArgs(
+        port = intent?.getIntExtra(EXTRA_PORT, -1) ?: -1,
+        code = intent?.getStringExtra(EXTRA_CODE).orEmpty(),
+        url = intent?.getStringExtra(EXTRA_URL).orEmpty(),
+        targetId = intent?.getStringExtra(EXTRA_TARGET_ID).orEmpty(),
+    )
+
     /** Actions that need an ADB connection before their op runs. */
     private val NEEDS_CONNECTION = setOf(
         ACTION_TARGETS, ACTION_WS_TEST, ACTION_LOOPBACK_TEST, ACTION_ECHO_TEST, ACTION_REVERSE_TEST,
@@ -60,7 +75,8 @@ object SpikeDriver {
     )
 
     /** Runs one action and returns the sanitized report line. Never throws. */
-    fun dispatch(context: Context, action: String, port: Int, code: String, url: String, targetId: String): String = try {
+    fun dispatch(context: Context, action: String, args: DriverArgs): String = try {
+        val (port, code, url, targetId) = args
         val appContext = context.applicationContext
         val ops = SpikeOps(appContext)
         when (action) {

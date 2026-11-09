@@ -23,13 +23,7 @@ class SpikeDriverReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         val result = goAsync()
         SpikeDriverExec.execute {
-            val line = SpikeDriver.dispatch(
-                context, action,
-                intent.getIntExtra(SpikeDriver.EXTRA_PORT, -1),
-                intent.getStringExtra(SpikeDriver.EXTRA_CODE).orEmpty(),
-                intent.getStringExtra(SpikeDriver.EXTRA_URL).orEmpty(),
-                intent.getStringExtra(SpikeDriver.EXTRA_TARGET_ID).orEmpty(),
-            )
+            val line = SpikeDriver.dispatch(context, action, SpikeDriver.argsFrom(intent))
             Log.i(SpikeDriver.TAG, "$action -> $line")
             result.finish()
         }

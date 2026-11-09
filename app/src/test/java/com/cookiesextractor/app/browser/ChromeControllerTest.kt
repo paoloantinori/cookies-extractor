@@ -8,8 +8,7 @@ import com.cookiesextractor.app.cdp.WsEndpoint
 import com.cookiesextractor.app.cdp.WsFrames
 import com.cookiesextractor.app.cdp.httpExchangeBytes
 import com.cookiesextractor.app.cdp.upgrade101
-import java.io.ByteArrayInputStream
-import java.io.EOFException
+import com.cookiesextractor.app.cdp.writtenFrames
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -438,31 +437,5 @@ class ChromeControllerTest {
             ChromeFailure.SelectionNotLive(DropCause.REPLACED),
             failureOf { c.navigate(first, "https://site.example/logged-in") },
         )
-    }
-
-    private fun handshakeHeadEnd(raw: ByteArray): Int {
-        for (i in 0..raw.size - 4) {
-            if (raw[i] == 13.toByte() && raw[i + 1] == 10.toByte() &&
-                raw[i + 2] == 13.toByte() && raw[i + 3] == 10.toByte()
-            ) return i
-        }
-        return -1
-    }
-
-    private fun writtenFrames(peer: FakeCdpPeer, index: Int): List<WsFrames.Frame> {
-        val raw = peer.writes[index].toByteArray()
-        val headEnd = handshakeHeadEnd(raw)
-        assertTrue("client wrote no complete request head", headEnd >= 0)
-        val stream = ByteArrayInputStream(raw, headEnd + 4, raw.size - headEnd - 4)
-        val frames = mutableListOf<WsFrames.Frame>()
-        while (true) {
-            val frame = try {
-                WsFrames.readServerFrame(stream)
-            } catch (e: EOFException) {
-                break
-            }
-            frames.add(frame)
-        }
-        return frames
     }
 }
