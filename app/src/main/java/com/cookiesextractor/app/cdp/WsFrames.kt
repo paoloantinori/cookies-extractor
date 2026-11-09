@@ -6,11 +6,14 @@ import java.io.OutputStream
 import java.security.SecureRandom
 
 /**
- * RFC 6455 frame codec, spike-sized: client text frames (masked), server text
- * messages with continuation assembly, ping/pong, close detection. No
- * compression, no binary payloads; CDP over the DevTools socket needs none of
- * those. Production (COK-48.3) must replace this with a vetted WebSocket
- * library over the ADB stream; this exists only to answer the GO question.
+ * RFC 6455 frame codec for the DevTools socket: client text frames (masked),
+ * server text messages with continuation assembly, ping/pong, close detection.
+ * No compression, no binary payloads; CDP needs none of those. Kept from the
+ * COK-48.1 spike as the production codec: the transport is an ADB byte stream
+ * with no socket layer for a library to sit on, and the codec is pinned by its
+ * suite plus three on-device rounds. Claimed frame lengths are peer-controlled
+ * and allocated before their payload is proven, so the caller (CdpClient)
+ * pre-scans every header against its message budget before reading here.
  */
 object WsFrames {
 
