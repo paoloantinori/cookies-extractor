@@ -1,5 +1,7 @@
 package com.cookiesextractor.app
 
+import com.cookiesextractor.app.browser.BrowserSessionActivity
+import com.cookiesextractor.app.browser.BrowserTransportProvider
 import android.app.Dialog
 import android.content.Intent
 import android.graphics.Bitmap
@@ -152,6 +154,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // COK-48.5: the debug adapter for the Chrome mode registers at process
+        // start; release sees no installer class and the provider stays null
+        if (BuildConfig.DEBUG) BrowserTransportProvider.ensureInstalled(this)
         setContentView(R.layout.activity_main)
 
         webView = findViewById(R.id.webview)
@@ -1399,6 +1404,11 @@ class MainActivity : AppCompatActivity() {
                 to { toggleCookieFormat() },
             getString(if (desktop) R.string.desktop_site_to_off else R.string.desktop_site_to_on)
                 to { toggleDesktopSite() },
+            getString(R.string.browser_title) to {
+                // COK-48.5: the experimental Chrome mode; the screen itself
+                // explains the ADB powers and is usable without the adapter
+                startActivity(Intent(this, BrowserSessionActivity::class.java))
+            },
             getString(R.string.extra_urls_menu) to { showExtraUrlsEditor() },
             getString(R.string.clear_session_label) to { confirmClearSession() },
         )

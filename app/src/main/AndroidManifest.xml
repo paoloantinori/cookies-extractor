@@ -32,6 +32,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- COK-48.5: the experimental Chrome mode screen. NOT exported: no
+             external component can reach pairing, CDP or browser cookies; it is
+             opened only by the app's own overflow menu. -->
+        <activity
+            android:name=".browser.BrowserSessionActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode"
+            android:theme="@style/Theme.CookiesExtractor" />
         <!-- COK-26: periodic poll of the gateway state document -->
         <service
             android:name=".MonitorJobService"
