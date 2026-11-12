@@ -49,6 +49,14 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
         // discovery first: connecting without a nameable peer could only end as
         // PeerUnidentifiable after the TLS handshake
         val peerId = discoverPeerId(AdbMdnsNames.CONNECT_SERVICE_TYPE)
+        // idempotent connect: the manager is process-shared (the spike driver
+        // and the browser screen live in one process), and connectAuto on an
+        // already-connected manager fails; drop the stale connection first
+        // (device round 12/11: the screen's connect failed until the driver's
+        // leftover connection was torn down)
+        if (runCatching { manager.isConnected }.getOrDefault(false)) {
+            manager.disconnect()
+        }
         val established = manager.connectAuto(context)
         if (established) lastPeerId = peerId
         return established

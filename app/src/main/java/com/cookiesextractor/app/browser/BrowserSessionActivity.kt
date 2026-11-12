@@ -19,7 +19,6 @@ import com.cookiesextractor.app.localadb.LocalAdbConnector
 import com.cookiesextractor.app.localadb.LocalAdbFailure
 import com.cookiesextractor.app.localadb.LocalAdbState
 import com.cookiesextractor.app.localadb.BrowserSession
-import com.google.android.material.color.MaterialColors
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -319,7 +318,10 @@ class BrowserSessionActivity : AppCompatActivity() {
         row.addView(TextView(this).apply {
             text = tab.url
             textSize = 12f
-            setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurfaceVariant))
+            // plain color resource, NOT a Material attr: the app theme is not a
+            // MaterialComponents descendant and attr resolution crashes here
+            // (found on device: every tabs render killed the process)
+            setTextColor(getColor(R.color.browser_dim_text))
         })
         val reason = when (val e = tab.extractability) {
             is Extractability.NotExtractable -> reasonText(e.reason)

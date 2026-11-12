@@ -18,6 +18,11 @@ object BrowserTransportInstaller {
 
     @Volatile private var installed = false
 
+    // invoked reflectively with a null receiver: without @JvmStatic the Kotlin
+    // object's method is an instance method and the invocation throws
+    // IllegalArgumentException, which the provider swallows into the typed
+    // unsupported state (found on device: the chip said not-available)
+    @JvmStatic
     fun install(context: Context) {
         if (installed) return
         val app = context.applicationContext
