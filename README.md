@@ -33,7 +33,8 @@ exactly like in a normal browser, then tap one button to pull the session cookie
 - **Bookmarks** (overflow menu): add by URL or current entry URL, tap to reload, delete.
   The list renders sorted by label and a search box filters it as you type.
 - **Guide** (overflow menu, first entry): quick start, the structured envelope, extra
-  domains, and the share template with copyable examples, on the phone.
+  domains, the share template with copyable examples, and the experimental Chrome mode,
+  on the phone.
 - **OAuth redirect capture**: non-http OAuth redirects (e.g. `urn:ietf:wg:oauth:2.0:oob?code=…`)
   are caught before the WebView shows an error page, and the **full redirect URL is shared as
   one line** (a URL has no spaces, so no paste or relay hop can corrupt the code). The same
@@ -64,16 +65,13 @@ exactly like in a normal browser, then tap one button to pull the session cookie
   session is found; a toast says so.
 - **Session monitor** (overflow menu): polls a state document on your gateway and raises a
   native notification when a service's login expires (see the dedicated section).
+- **Chrome mode** (overflow menu, experimental): reads session cookies from the phone's real Chrome after you sign in there by hand, passkeys included, over the local wireless-debugging ADB channel with a one-time 6-digit pairing. The read covers the chosen tab's page plus extra sites you explicitly tick for that one extraction; sharing goes through the same share template and nothing leaves the phone until you pick a share target. Debug builds only for now (see the dedicated section).
 - **Debug channel** (overflow menu, Developer options): opt-in HTTP endpoint to pilot the app from a laptop
   (see below).
 
 ## What it does NOT do
-- **Passkeys / WebAuthn for third-party sites are not supported.** Android's security model
-  only lets the system browser (or apps asset-linked to a site, or Google-approved
-  "privileged" browser apps) assert passkey credentials for an origin. A third-party
-  WebView app like this one cannot; use a password/OTP login instead. See `PRD.md` §4.3.
-- No headless automation, no cross-app cookie theft, no root. It only reads cookies from
-  its own WebView through the public `CookieManager` API.
+- **Passkeys / WebAuthn do not work in the app's WebView.** Android's security model only lets the system browser, apps the site asset-links to itself, or browser apps the credential provider trusts assert passkey credentials for an origin; each provider keeps its own trusted-caller list, and Google Password Manager additionally requires Google's privileged-app approval. A third-party WebView app like this one does not qualify; use a password/OTP login, or sign in inside Chrome itself through the experimental Chrome mode. See `PRD.md` §4.3.
+- No headless automation, no covert cross-app cookie reading, no root. The main flow reads cookies only from the app's own WebView through the public `CookieManager` API; the experimental Chrome mode reads Chrome's cookies only over the wireless-debugging channel you pair yourself, limited to the URLs you authorize for one extraction (see below).
 
 ## Build & run
 Requirements: JDK 21, Android SDK (`compileSdk`/`targetSdk` 36).
@@ -206,6 +204,16 @@ the app tells **you**, with a native notification: "Login needs redoing. Session
   calls out to a URL you configured with a token you configured, and the payload controls
   which URL the app navigates to on tap. Point it only at gateways you control; keep the
   token secret. Latency is the poll period, not real time.
+
+## Chrome mode (experimental)
+
+The overflow menu's **Chrome mode** entry opens a second screen that reads session cookies from the phone's real Chrome after you sign in by hand in Chrome itself. The sign-in is Chrome's own, so passkey-only logins work there; the app never asserts passkey credentials for any site.
+
+The app reaches Chrome over local ADB through Android's wireless debugging. You pair once with the 6-digit code the wireless debugging dialog shows, and the paired device is pinned, so a different peer is refused. The connection lives only while that screen is open; leaving it closes the connection and discards the result.
+
+The extraction is deliberately narrow. You select one http(s) tab, and Chrome internal pages or non-http(s) tabs are listed with the reason they cannot be used. The read covers exactly the selected page plus any extra sites you explicitly tick for that one extraction; the checkboxes start empty, and the WebView extra-domains list is only a suggestion of what to offer. Cookies come from Chrome's shared default profile, so pre-existing sessions are included, while incognito and other profiles are refused. Anything that would make the version-2 share lossy refuses the whole extraction by design: partitioned cookies, cookies that match none of the authorized URLs, over-broad public-suffix domains, or two distinct cookies collapsing onto one name and domain. Sharing goes through the same saved share template with the Chrome page's URL and title, the tab is re-verified before the share, and nothing leaves the phone until you pick a share target. The main screen's Clear session entry never touches Chrome.
+
+The ADB transport ships only in debug builds today; a release build renders the same screen with every action disabled and a typed not-available state. The in-app guide (overflow menu, Guide) carries the phone-facing walkthrough, and `PRD.md` §4.6 records the constraints.
 
 ## Security note
 Extracted cookies **are** session credentials; anyone holding them can impersonate your
