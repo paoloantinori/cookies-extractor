@@ -49,11 +49,15 @@ object SpikeDriver {
     const val ACTION_STATUS = "cookies.spike.STATUS"
     const val ACTION_PROD_STACK = "cookies.spike.PROD_STACK"
     const val ACTION_COOKIE_EXPORT = "cookies.spike.COOKIE_EXPORT"
+    const val ACTION_DEVICE_COOKIE_SET = "cookies.spike.DEVICE_COOKIE_SET"
     const val EXTRA_PORT = "port"
     const val EXTRA_CODE = "code"
     const val EXTRA_URL = "url"
     const val EXTRA_TARGET_ID = "targetId"
     const val EXTRA_EXTRAS = "extras"
+    const val EXTRA_NAME = "name"
+    const val EXTRA_VALUE = "value"
+    const val EXTRA_FLAG = "flag"
 
     /** Every driver extra in one place: the next --es lands here, not in four files. */
     data class DriverArgs(
@@ -62,6 +66,9 @@ object SpikeDriver {
         val url: String = "",
         val targetId: String = "",
         val extras: String = "",
+        val name: String = "",
+        val value: String = "",
+        val flag: Int = 0,
     )
 
     fun argsFrom(intent: Intent?): DriverArgs = DriverArgs(
@@ -70,13 +77,16 @@ object SpikeDriver {
         url = intent?.getStringExtra(EXTRA_URL).orEmpty(),
         targetId = intent?.getStringExtra(EXTRA_TARGET_ID).orEmpty(),
         extras = intent?.getStringExtra(EXTRA_EXTRAS).orEmpty(),
+        name = intent?.getStringExtra(EXTRA_NAME).orEmpty(),
+        value = intent?.getStringExtra(EXTRA_VALUE).orEmpty(),
+        flag = intent?.getIntExtra(EXTRA_FLAG, 0) ?: 0,
     )
 
     /** Actions that need an ADB connection before their op runs. */
     private val NEEDS_CONNECTION = setOf(
         ACTION_TARGETS, ACTION_WS_TEST, ACTION_LOOPBACK_TEST, ACTION_ECHO_TEST, ACTION_REVERSE_TEST,
         ACTION_FIXTURE, ACTION_FIXTURE_PAGE, ACTION_HTTPS, ACTION_COOKIE_SET, ACTION_READ_COOKIES,
-        ACTION_CLEANUP, ACTION_DRIVER_RUN, ACTION_PROD_STACK, ACTION_COOKIE_EXPORT,
+        ACTION_CLEANUP, ACTION_DRIVER_RUN, ACTION_PROD_STACK, ACTION_COOKIE_EXPORT, ACTION_DEVICE_COOKIE_SET,
     )
 
     /** Engine steps can wait 60s+: the broadcast receiver refuses them (the
@@ -85,7 +95,7 @@ object SpikeDriver {
 
     /** Runs one action and returns the sanitized report line. Never throws. */
     fun dispatch(context: Context, action: String, args: DriverArgs): String = try {
-        val (port, code, url, targetId, extras) = args
+        val (port, code, url, targetId, extras, name, value, flag) = args
         val appContext = context.applicationContext
         val ops = SpikeOps(appContext)
         when (action) {
@@ -160,6 +170,18 @@ object SpikeDriver {
                     badExtra != null -> "cookieExport: bad --es extras (comma-separated absolute http/https urls)"
                     else -> {
                         ops.ensureConnected(); cookieExport(ops, targetId, extraList)
+                    }
+                }
+            }
+            ACTION_DEVICE_COOKIE_SET -> {
+                // COK-48.4 device-round fixture: set one cookie from the APP channel
+                // (the host forward is unreliable on page ws endpoints). flag: 1
+                // httpOnly, 2 partitionKey present, 3 both.
+                when {
+                    targetId.isBlank() || url.isEmpty() || name.isEmpty() ->
+                        "deviceCookieSet: need --es targetId --es url --es name [--es value --ei flag]"
+                    else -> {
+                        ops.ensureConnected(); deviceCookieSet(ops, targetId, url, name, value, flag)
                     }
                 }
             }
@@ -471,5 +493,23 @@ object SpikeDriver {
         } catch (e: ChromeControllerException) {
             "FAILED ${e.failure.javaClass.simpleName}: ${e.message?.take(200) ?: "no message"}"
         }
+    }
+
+    /** Fixture setter over the proven app channel: one-shot Network.setCookie on
+     *  the tab's own ws path. flag: 1 httpOnly, 2 partitioned, 3 both. Output is
+     *  the cookie NAME and the success flag only. */
+    private fun deviceCookieSet(ops: SpikeOps, targetId: String, url: String, name: String, value: String, flag: Int): String = try {
+        val tab = CdpWire.listTargets(ops::openDevTools).firstOrNull { it.targetId == targetId && it.wsPath.isNotEmpty() }
+            ?: return "deviceCookieSet: no ws target $targetId"
+        val params = JSONObject()
+            .put("name", name)
+            .put("value", value)
+            .put("url", url)
+        if (flag and 1 != 0) params.put("httpOnly", true)
+        if (flag and 2 != 0) params.put("partitionKey", JSONObject().put("topLevelSite", "https://example.com/"))
+        val result = CdpWire.oneShot(ops::openDevTools, tab.wsPath, 1, "Network.setCookie", params)
+        "deviceCookieSet[$name]: success=${result.optBoolean("success")}"
+    } catch (e: Exception) {
+        "deviceCookieSet FAILED: ${e.javaClass.simpleName}: ${e.message?.take(160) ?: "no message"}"
     }
 }
