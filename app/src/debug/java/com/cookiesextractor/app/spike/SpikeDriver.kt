@@ -50,6 +50,7 @@ object SpikeDriver {
     const val ACTION_PROD_STACK = "cookies.spike.PROD_STACK"
     const val ACTION_COOKIE_EXPORT = "cookies.spike.COOKIE_EXPORT"
     const val ACTION_DEVICE_COOKIE_SET = "cookies.spike.DEVICE_COOKIE_SET"
+    const val ACTION_DEVICE_COOKIE_DELETE = "cookies.spike.DEVICE_COOKIE_DELETE"
     const val EXTRA_PORT = "port"
     const val EXTRA_CODE = "code"
     const val EXTRA_URL = "url"
@@ -86,7 +87,7 @@ object SpikeDriver {
     private val NEEDS_CONNECTION = setOf(
         ACTION_TARGETS, ACTION_WS_TEST, ACTION_LOOPBACK_TEST, ACTION_ECHO_TEST, ACTION_REVERSE_TEST,
         ACTION_FIXTURE, ACTION_FIXTURE_PAGE, ACTION_HTTPS, ACTION_COOKIE_SET, ACTION_READ_COOKIES,
-        ACTION_CLEANUP, ACTION_DRIVER_RUN, ACTION_PROD_STACK, ACTION_COOKIE_EXPORT, ACTION_DEVICE_COOKIE_SET,
+        ACTION_CLEANUP, ACTION_DRIVER_RUN, ACTION_PROD_STACK, ACTION_COOKIE_EXPORT, ACTION_DEVICE_COOKIE_SET, ACTION_DEVICE_COOKIE_DELETE,
     )
 
     /** Engine steps can wait 60s+: the broadcast receiver refuses them (the
@@ -182,6 +183,15 @@ object SpikeDriver {
                         "deviceCookieSet: need --es targetId --es url --es name [--es value --ei flag]"
                     else -> {
                         ops.ensureConnected(); deviceCookieSet(ops, targetId, url, name, value, flag)
+                    }
+                }
+            }
+            ACTION_DEVICE_COOKIE_DELETE -> {
+                when {
+                    targetId.isBlank() || url.isEmpty() || name.isEmpty() ->
+                        "deviceCookieDelete: need --es targetId --es url --es name"
+                    else -> {
+                        ops.ensureConnected(); deviceCookieDelete(ops, targetId, url, name)
                     }
                 }
             }
@@ -506,10 +516,36 @@ object SpikeDriver {
             .put("value", value)
             .put("url", url)
         if (flag and 1 != 0) params.put("httpOnly", true)
-        if (flag and 2 != 0) params.put("partitionKey", JSONObject().put("topLevelSite", "https://example.com/"))
+        if (flag and 2 != 0) {
+            // CHIPS shape per spec: partitioned cookies must be Secure and
+            // SameSite=None; the partitionKey field name on Chrome 156 is
+            // topLevelContextOrigin (topLevelSite answered -32602)
+            params.put("secure", true)
+            params.put("sameSite", "no_restriction")
+            params.put(
+                "partitionKey",
+                JSONObject()
+                    .put("topLevelContextOrigin", "https://example.com/")
+                    .put("hasCrossSiteAncestor", false),
+            )
+        }
         val result = CdpWire.oneShot(ops::openDevTools, tab.wsPath, 1, "Network.setCookie", params)
         "deviceCookieSet[$name]: success=${result.optBoolean("success")}"
     } catch (e: Exception) {
         "deviceCookieSet FAILED: ${e.javaClass.simpleName}: ${e.message?.take(160) ?: "no message"}"
+    }
+
+    /** Round cleanup: one-shot Network.deleteCookies (name + url filter) issued
+     *  from the given tab's ws path. The store operation is browser-wide. */
+    private fun deviceCookieDelete(ops: SpikeOps, targetId: String, url: String, name: String): String = try {
+        val tab = CdpWire.listTargets(ops::openDevTools).firstOrNull { it.targetId == targetId && it.wsPath.isNotEmpty() }
+            ?: return "deviceCookieDelete: no ws target $targetId"
+        CdpWire.oneShot(
+            ops::openDevTools, tab.wsPath, 1, "Network.deleteCookies",
+            JSONObject().put("name", name).put("url", url),
+        )
+        "deviceCookieDelete[$name]: done"
+    } catch (e: Exception) {
+        "deviceCookieDelete FAILED: ${e.javaClass.simpleName}: ${e.message?.take(160) ?: "no message"}"
     }
 }
