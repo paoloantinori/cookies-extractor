@@ -331,6 +331,14 @@ object SpikeDriver {
         sout.write("GET /json/version HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".toByteArray(Charsets.UTF_8))
         val response = CdpWire.readHttpResponse(sin)
         sock.close()
+        // deregister the reverse forward: an empty payload tears the tunnel
+        // down, otherwise the abstract socket stays a pipe into Chrome DevTools
+        // for as long as the spike's connection lives
+        runCatching {
+            val clear = ops.manager.openStream("reverse:localabstract:$forwardName")
+            clear.openOutputStream().use { it.write(ByteArray(0)) }
+            clear.close()
+        }
         return "reverse OK [$reverseReply]; version status=${response.first}; body=${response.second.take(120)}"
     }
 

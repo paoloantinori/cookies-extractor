@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.os.Binder
 import android.content.Intent
 import android.os.IBinder
 import android.util.Log
@@ -37,6 +38,11 @@ class SpikeDriverService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // adb-shell-only tooling (same uid gate as the receiver)
+        if (Binder.getCallingUid() != 2000 && Binder.getCallingUid() != android.os.Process.myUid()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val action = intent?.action ?: SpikeDriver.ACTION_STATUS
         val appContext = applicationContext
         SpikeDriverExec.execute {

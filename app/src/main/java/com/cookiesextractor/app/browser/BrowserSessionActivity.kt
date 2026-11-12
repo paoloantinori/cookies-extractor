@@ -331,9 +331,9 @@ class BrowserSessionActivity : AppCompatActivity() {
     private fun refreshTabs(epoch: Long) {
         val ctl = ctl()
         val listed = ctl.list()
-        tabs = listed
         handler.post {
             if (uiEpoch.get() != epoch) return@post
+            tabs = listed
             renderTabs()
         }
     }
@@ -397,9 +397,12 @@ class BrowserSessionActivity : AppCompatActivity() {
 
     private fun select(epoch: Long, targetId: String) {
         val ctl = ctl()
-        selected = ctl.select(targetId)
+        val sel = ctl.select(targetId)
         handler.post {
             if (uiEpoch.get() != epoch) return@post
+            // assigned after the epoch check: an executor-side assignment could
+            // land after onStop's reset and resurrect stale UI state
+            selected = sel
             messageView.visibility = View.GONE
             renderTabs()
         }
