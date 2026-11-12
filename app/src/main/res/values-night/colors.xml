@@ -5,6 +5,6 @@
     <color name="browser_card_stroke">#4A3A2E</color>
     <color name="browser_warn_bg">#3A2A0E</color>
     <color name="browser_warn_text">#F5C87A</color>
-    <color name="browser_row_selected_bg">#3A2A0E</color>
+    <color name="browser_row_selected_bg">@color/browser_warn_bg</color>
     <color name="browser_dim_text">#A89A8F</color>
 </resources>

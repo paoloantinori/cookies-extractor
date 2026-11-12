@@ -31,14 +31,20 @@ object BrowserTransportProvider {
 
     @Volatile var factory: Factory? = null
 
+    private var tried = false
+
     /**
-     * Idempotent: installs the debug adapter once per process. The class name
-     * is resolved reflectively because main cannot reference the debug source
-     * set; a missing class (release build, or a debug build without the fork)
-     * leaves the factory null and is not an error.
+     * Idempotent and cheap after the first attempt: installs the debug adapter
+     * once per process (or fails once). The class name is resolved reflectively
+     * because main cannot reference the debug source set; a missing class
+     * (release build, or a debug build without the fork) leaves the factory
+     * null and is not an error. Synchronized so the main-thread early hook and
+     * the screen's own call cannot race a half-built adapter.
      */
+    @Synchronized
     fun ensureInstalled(context: Context) {
-        if (factory != null) return
+        if (factory != null || tried) return
+        tried = true
         try {
             Class.forName("com.cookiesextractor.app.browser.BrowserTransportInstaller")
                 .getDeclaredMethod("install", Context::class.java)
@@ -49,6 +55,9 @@ object BrowserTransportProvider {
         } catch (e: RuntimeException) {
             // an adapter that cannot start (missing fork artifact) degrades to
             // the same unsupported state instead of breaking the launch
+        } catch (e: LinkageError) {
+            // a broken fork artifact surfaces as NoClassDefFoundError or
+            // VerifyError from the class load itself, outside invoke's wrap
         }
     }
 }

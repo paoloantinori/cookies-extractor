@@ -57,7 +57,7 @@ class BrowserSessionActivity : AppCompatActivity() {
 
     // controller and its inputs live on the executor thread only; the UI
     // fields below are read/written on the main thread via handler posts
-    private var controller: ChromeController? = null
+    @Volatile private var controller: ChromeController? = null
 
     @Volatile private var selected: SelectedTab? = null
     @Volatile private var readSelection: SelectedTab? = null
@@ -143,13 +143,22 @@ class BrowserSessionActivity : AppCompatActivity() {
         forgetButton.setOnClickListener { connector.forget() }
         refreshButton.setOnClickListener { runOnExecutor(LastAction.NONE) { epoch -> refreshTabs(epoch) } }
         openChromeButton.setOnClickListener { openChromeForLogin() }
-        extractButton.setOnClickListener { runOnExecutor(LastAction.EXTRACTING) { epoch -> extract(epoch) } }
+        extractButton.setOnClickListener {
+            // checkbox state is view state: read it here on the main thread and
+            // hand the executor an immutable snapshot
+            val extras = checkedExtras()
+            runOnExecutor(LastAction.EXTRACTING) { epoch -> extract(epoch, extras) }
+        }
         shareButton.setOnClickListener { runOnExecutor(LastAction.SHARING) { epoch -> share(epoch) } }
     }
 
     /** The connector lives for this activity instance; the listener is
      *  marshalled to the main thread (the engine calls it on the executor). */
     private fun startSession() {
+        // the launch-time install runs on a background thread (debug cold start
+        // pays the ADB identity build); re-attempt here so a fast user cannot
+        // see the unsupported state while the install is still in flight
+        BrowserTransportProvider.ensureInstalled(this)
         val factory = BrowserTransportProvider.factory
         if (factory == null) {
             // release build (or adapterless debug): fully rendered screen, every
@@ -182,6 +191,7 @@ class BrowserSessionActivity : AppCompatActivity() {
         }
         pairPort.isEnabled = false
         pairCode.isEnabled = false
+        for (check in extraChecks.values) check.isEnabled = false
     }
 
     private fun renderState(state: LocalAdbState) {
@@ -192,19 +202,23 @@ class BrowserSessionActivity : AppCompatActivity() {
         connectButton.isEnabled = !busy
         disconnectButton.isEnabled = busy || state is LocalAdbState.Failed
         forgetButton.isEnabled = state !is LocalAdbState.Pairing && state !is LocalAdbState.Connecting
-        val connected = state is LocalAdbState.Connected
-        refreshButton.isEnabled = connected
-        if (!connected) {
-            // every connection-bound artifact dies with the connection
-            controller = null
-            selected = null
-            lastRead = null
-            readSelection = null
-            tabs = emptyList()
-            renderTabs()
-            renderResult()
+        if (state is LocalAdbState.Connecting || state is LocalAdbState.Connected || state is LocalAdbState.Paired) {
+            messageView.visibility = View.GONE
         }
+        if (state !is LocalAdbState.Connected) resetSessionUi()
         syncButtons()
+    }
+
+    /** Every connection-bound artifact dies with the connection: shared by the
+     *  state listener (any non-connected state) and onStop's teardown. */
+    private fun resetSessionUi() {
+        controller = null
+        selected = null
+        lastRead = null
+        readSelection = null
+        tabs = emptyList()
+        renderTabs()
+        renderResult()
     }
 
     private fun chipText(state: LocalAdbState): String = when (state) {
@@ -217,18 +231,20 @@ class BrowserSessionActivity : AppCompatActivity() {
         is LocalAdbState.Failed -> getString(R.string.browser_state_disconnected)
     }
 
-    /** One typed, sanitized line per failure: PAIRING failures pick the
-     *  dialog-closed wording (AC3: system-dialog close or expired code guides
-     *  to one new attempt, no loop); everything else maps through the pure
-     *  BrowserMessages vocabulary. */
+    /** One typed, sanitized line per failure. The typed cause wins over the
+     *  last-action tag: a bad port or short code is the user's own input and
+     *  gets its own wording, never the regenerate-the-code guidance; the
+     *  PAIRING tag covers only the ambiguous transport-class pairing failures
+     *  (the closed system dialog or the expired code, AC3: one clear retry,
+     *  no loop). */
     private fun showFailure(reason: LocalAdbFailure) {
         val key = BrowserMessages.localAdb(reason)
         messageView.text = when {
-            lastAction == LastAction.PAIRING -> getString(R.string.browser_msg_pairing_dialog_closed)
-            key == BrowserMessageKey.TRANSPORT && reason is LocalAdbFailure.Transport ->
-                getString(R.string.browser_msg_transport_fmt, reason.kind)
             key == BrowserMessageKey.INVALID_PORT && reason is LocalAdbFailure.InvalidPort ->
                 getString(R.string.browser_msg_invalid_port_fmt, reason.port)
+            key == BrowserMessageKey.TRANSPORT && reason is LocalAdbFailure.Transport ->
+                getString(R.string.browser_msg_transport_fmt, reason.kind)
+            lastAction == LastAction.PAIRING -> getString(R.string.browser_msg_pairing_dialog_closed)
             else -> getString(messageRes(key))
         }
         messageView.visibility = View.VISIBLE
@@ -250,7 +266,7 @@ class BrowserSessionActivity : AppCompatActivity() {
         BrowserMessageKey.STORAGE -> R.string.browser_msg_storage
         BrowserMessageKey.TRANSPORT -> R.string.browser_msg_transport_fmt
         BrowserMessageKey.CHANNEL_LOST -> R.string.browser_msg_channel_lost
-        BrowserMessageKey.UNSUPPORTED_BROWSER -> R.string.browser_msg_unsupported_browser_fmt
+        BrowserMessageKey.UNSUPPORTED_BROWSER -> R.string.browser_msg_unsupported_browser
         BrowserMessageKey.TAB_NOT_FOUND -> R.string.browser_msg_tab_not_found
         BrowserMessageKey.TAB_NOT_SELECTABLE -> R.string.browser_msg_tab_not_selectable
         BrowserMessageKey.UNSUPPORTED_CONTEXT -> R.string.browser_msg_unsupported_context
@@ -270,7 +286,17 @@ class BrowserSessionActivity : AppCompatActivity() {
             try {
                 block(epoch)
             } catch (e: ChromeControllerException) {
-                handler.post { if (uiEpoch.get() == epoch) showChromeFailure(e.failure) }
+                // the controller drops its selection on these; mirror it so the
+                // UI does not keep offering actions that can only fail
+                if (e.failure is ChromeFailure.SelectionNotLive || e.failure is ChromeFailure.ChannelLost) {
+                    selected = null
+                }
+                handler.post {
+                    if (uiEpoch.get() == epoch) {
+                        showChromeFailure(e.failure)
+                        renderTabs()
+                    }
+                }
             } catch (e: Exception) {
                 handler.post { if (uiEpoch.get() == epoch) showTransportError(e) }
             }
@@ -282,8 +308,11 @@ class BrowserSessionActivity : AppCompatActivity() {
         messageView.visibility = View.VISIBLE
     }
 
+    /** The lazy-controller idiom in one place: rebuilt after teardown. */
+    private fun ctl(): ChromeController = controller ?: newController().also { controller = it }
+
     private fun refreshTabs(epoch: Long) {
-        val ctl = controller ?: newController().also { controller = it }
+        val ctl = ctl()
         val listed = ctl.list()
         tabs = listed
         handler.post {
@@ -318,9 +347,10 @@ class BrowserSessionActivity : AppCompatActivity() {
         row.addView(TextView(this).apply {
             text = tab.url
             textSize = 12f
-            // plain color resource, NOT a Material attr: the app theme is not a
-            // MaterialComponents descendant and attr resolution crashes here
-            // (found on device: every tabs render killed the process)
+            // plain color resource, NOT a Material attr: the app theme is the
+            // legacy MaterialComponents family (not Material3), which does not
+            // define colorOnSurfaceVariant, and attr resolution crashed here on
+            // device (every tabs render killed the process)
             setTextColor(getColor(R.color.browser_dim_text))
         })
         val reason = when (val e = tab.extractability) {
@@ -349,7 +379,7 @@ class BrowserSessionActivity : AppCompatActivity() {
     }
 
     private fun select(epoch: Long, targetId: String) {
-        val ctl = controller ?: newController().also { controller = it }
+        val ctl = ctl()
         selected = ctl.select(targetId)
         handler.post {
             if (uiEpoch.get() != epoch) return@post
@@ -380,10 +410,10 @@ class BrowserSessionActivity : AppCompatActivity() {
         messageView.visibility = View.VISIBLE
     }
 
-    private fun extract(epoch: Long) {
+    private fun extract(epoch: Long, extras: List<String>) {
         val selection = selected ?: return
-        val ctl = controller ?: newController().also { controller = it }
-        val read = ctl.readCookies(selection, checkedExtras())
+        val ctl = ctl()
+        val read = ctl.readCookies(selection, extras)
         lastRead = read
         readSelection = selection
         handler.post {
@@ -401,7 +431,7 @@ class BrowserSessionActivity : AppCompatActivity() {
         val selection = readSelection ?: return
         // re-verify before the share intent: a page changed since the read
         // refuses typed and the result card resets (doc-1: verify before share)
-        val ctl = controller ?: newController().also { controller = it }
+        val ctl = ctl()
         ctl.verify(selection)
         val message = BrowserShareComposer.compose(
             ShareTemplateRepository(this).load(),
@@ -411,11 +441,11 @@ class BrowserSessionActivity : AppCompatActivity() {
         )
         handler.post {
             if (uiEpoch.get() != epoch) return@post
-            val share = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, message)
-            }
-            startActivity(Intent.createChooser(share, getString(R.string.browser_share_chooser_title)))
+            com.cookiesextractor.app.fireShareChooser(
+                this,
+                message,
+                getString(R.string.browser_share_chooser_title),
+            )
         }
     }
 
@@ -439,7 +469,10 @@ class BrowserSessionActivity : AppCompatActivity() {
     }
 
     private fun syncButtons() {
-        val connected = connector.state() is LocalAdbState.Connected
+        // release (adapterless) path: the connector is never initialized and
+        // every button is already disabled; reading it here crashed release
+        // builds on leaving the screen
+        val connected = ::connector.isInitialized && connector.state() is LocalAdbState.Connected
         val hasSelection = selected != null
         openChromeButton.isEnabled = hasSelection
         extractButton.isEnabled = hasSelection
@@ -458,15 +491,13 @@ class BrowserSessionActivity : AppCompatActivity() {
      */
     override fun onStop() {
         uiEpoch.incrementAndGet()
-        if (::connector.isInitialized) connector.cancel()
+        // cancel() joins the transport's reader thread (unbounded on a wedged
+        // TLS read): never on the main thread. The session invalidation and
+        // the UI reset are synchronous; the epoch bump already discards any
+        // late result.
+        if (::connector.isInitialized) Thread { connector.cancel() }.start()
         if (::session.isInitialized) session.invalidate()
-        controller = null
-        selected = null
-        lastRead = null
-        readSelection = null
-        tabs = emptyList()
-        renderTabs()
-        renderResult()
+        resetSessionUi()
         super.onStop()
     }
 

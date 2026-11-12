@@ -22,7 +22,7 @@
             android:background="@color/ic_launcher_background"
             android:padding="14dp"
             android:text="@string/browser_title"
-            android:textColor="#F0E6DD"
+            android:textColor="@color/browser_header_text"
             android:textSize="18sp"
             android:textStyle="bold" />
 

@@ -58,9 +58,4 @@ object BrowserMessages {
         is ChromeFailure.ReadRefused -> BrowserMessageKey.READ_REFUSED
     }
 
-    fun tabReason(reason: TabReason): BrowserMessageKey = when (reason) {
-        is TabReason.NotAPageType -> BrowserMessageKey.TAB_NOT_SELECTABLE
-        is TabReason.SchemeNotHttp -> BrowserMessageKey.TAB_NOT_SELECTABLE
-        is TabReason.EndpointNotAvailable -> BrowserMessageKey.TAB_NOT_SELECTABLE
-    }
 }

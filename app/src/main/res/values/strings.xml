@@ -132,7 +132,6 @@
     <string name="browser_footnote">The Clear session menu entry in this app concerns only the internal browser: it never touches the Chrome profile. Leaving this screen closes the connection and discards sensitive results.</string>
     <string name="browser_need_selection">Select a Chrome tab first.</string>
     <string name="browser_chrome_missing">Chrome does not appear to be installed on this phone.</string>
-    <string name="browser_share_nothing">No cookies were read, nothing to share.</string>
     <string name="browser_msg_invalid_port_fmt">Invalid port: %1$d.</string>
     <string name="browser_msg_invalid_pairing_code">The code must be exactly 6 digits.</string>
     <string name="browser_msg_no_identity">No paired identity yet: tap Pair first.</string>
@@ -143,7 +142,7 @@
     <string name="browser_msg_storage">Saving locally failed.</string>
     <string name="browser_msg_transport_fmt">Connection error (%1$s).</string>
     <string name="browser_msg_channel_lost">The Chrome connection was lost: tap Refresh and select the tab again.</string>
-    <string name="browser_msg_unsupported_browser_fmt">The browser is not recognized as Chrome.</string>
+    <string name="browser_msg_unsupported_browser">The browser is not recognized as Chrome.</string>
     <string name="browser_msg_tab_not_found">The tab is gone.</string>
     <string name="browser_msg_tab_not_selectable">This tab cannot be used for extraction.</string>
     <string name="browser_msg_unsupported_context">Unsupported browser context (non-default profiles or incognito).</string>

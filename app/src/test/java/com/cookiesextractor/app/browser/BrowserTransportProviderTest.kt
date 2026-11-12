@@ -80,19 +80,8 @@ class BrowserTransportProviderTest {
             BrowserMessages.chrome(ChromeFailure.ChannelLost(CdpTestSupport.anyCdpFailure)),
         )
     }
-
-    @Test
-    fun everyTabReasonMapsToAKey() {
-        assertEquals(
-            BrowserMessageKey.TAB_NOT_SELECTABLE,
-            BrowserMessages.tabReason(TabReason.NotAPageType("iframe")),
-        )
-        assertEquals(
-            BrowserMessageKey.TAB_NOT_SELECTABLE,
-            BrowserMessages.tabReason(TabReason.EndpointNotAvailable(com.cookiesextractor.app.cdp.WsEndpoint.Missing)),
-        )
-    }
 }
+
 
 /** Shared typed values the mappings consume. */
 private object CdpTestSupport {

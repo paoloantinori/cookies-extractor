@@ -1,7 +1,5 @@
 package com.cookiesextractor.app
 
-import com.cookiesextractor.app.browser.BrowserSessionActivity
-import com.cookiesextractor.app.browser.BrowserTransportProvider
 import android.app.Dialog
 import android.content.Intent
 import android.graphics.Bitmap
@@ -61,6 +59,8 @@ import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.TimeUnit
+import com.cookiesextractor.app.browser.BrowserSessionActivity
+import com.cookiesextractor.app.browser.BrowserTransportProvider
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -156,7 +156,12 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         // COK-48.5: the debug adapter for the Chrome mode registers at process
         // start; release sees no installer class and the provider stays null
-        if (BuildConfig.DEBUG) BrowserTransportProvider.ensureInstalled(this)
+        if (BuildConfig.DEBUG) {
+            // off the main thread: the debug adapter builds the ADB identity
+            // (first launch ever: a 2048-bit RSA keygen); the browser screen
+            // re-calls the idempotent install before it needs the factory
+            Thread { BrowserTransportProvider.ensureInstalled(this) }.start()
+        }
         setContentView(R.layout.activity_main)
 
         webView = findViewById(R.id.webview)
