@@ -739,11 +739,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun fireShareIntent(message: String, @StringRes titleRes: Int) {
-        val share = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, message)
-        }
-        startActivity(Intent.createChooser(share, getString(titleRes)))
+        fireShareChooser(this, message, getString(titleRes))
     }
 
     /**

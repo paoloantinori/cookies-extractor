@@ -133,6 +133,7 @@
     <string name="browser_need_selection">Select a Chrome tab first.</string>
     <string name="browser_chrome_missing">Chrome does not appear to be installed on this phone.</string>
     <string name="browser_msg_invalid_port_fmt">Invalid port: %1$d.</string>
+    <string name="browser_msg_port_missing">Enter the pairing port shown in the wireless debugging dialog.</string>
     <string name="browser_msg_invalid_pairing_code">The code must be exactly 6 digits.</string>
     <string name="browser_msg_no_identity">No paired identity yet: tap Pair first.</string>
     <string name="browser_msg_corrupt_identity">The saved identity is unreadable: tap Forget credentials and pair again.</string>

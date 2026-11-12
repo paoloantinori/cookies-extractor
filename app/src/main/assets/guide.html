@@ -107,6 +107,7 @@ README.</p>
   <li>In the Chrome mode screen, pair once with the port and the 6-digit code the wireless debugging dialog shows.</li>
   <li>Connect, tap <strong>Refresh</strong>, and tap the Chrome tab to extract from. Tabs that cannot be used (a Chrome internal page, a non-http(s) address) are listed with the reason.</li>
   <li>Tap <strong>Open Chrome to sign in</strong>, sign in there, then come back to this screen.</li>
+  <li>Opening Chrome puts this screen in the background, which closes the connection by design: tap <strong>Connect</strong> again, <strong>Refresh</strong> the tab list, and tap your tab to select it. (In split-screen the screen stays visible and the session survives.)</li>
   <li>Tick any extra sites for this one extraction; none are ticked by default. Tap <strong>Extract cookies</strong>, then <strong>Share</strong>.</li>
 </ol>
 <p>The read covers the chosen page plus exactly the extra sites you ticked, for that one extraction and nothing else. The cookies come from Chrome's shared profile, so sessions you were already signed into are included. Some reads are refused on purpose: partitioned cookies, and two distinct cookies that collapse onto the same name and domain, cannot be represented in the version-2 share, so the app refuses the extraction instead of shipping an incomplete result.</p>

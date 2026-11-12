@@ -139,7 +139,10 @@ class BrowserSessionActivity : AppCompatActivity() {
             lastAction = LastAction.CONNECTING
             connector.connect()
         }
-        disconnectButton.setOnClickListener { connector.cancel() }
+        // disconnect() submits onto the engine's executor; cancel() would run
+        // transport.disconnect() (an unbounded reader-thread join) on the main
+        // thread, the exact hazard onStop wraps in a Thread
+        disconnectButton.setOnClickListener { connector.disconnect() }
         forgetButton.setOnClickListener { connector.forget() }
         refreshButton.setOnClickListener { runOnExecutor(LastAction.NONE) { epoch -> refreshTabs(epoch) } }
         openChromeButton.setOnClickListener { openChromeForLogin() }
@@ -241,10 +244,21 @@ class BrowserSessionActivity : AppCompatActivity() {
         val key = BrowserMessages.localAdb(reason)
         messageView.text = when {
             key == BrowserMessageKey.INVALID_PORT && reason is LocalAdbFailure.InvalidPort ->
-                getString(R.string.browser_msg_invalid_port_fmt, reason.port)
+                if (reason.port > 0) {
+                    getString(R.string.browser_msg_invalid_port_fmt, reason.port)
+                } else {
+                    // the -1 sentinel is the empty/non-numeric field, not a
+                    // number the user typed
+                    getString(R.string.browser_msg_port_missing)
+                }
+            lastAction == LastAction.PAIRING && key == BrowserMessageKey.TRANSPORT &&
+                reason is LocalAdbFailure.Transport ->
+                // the closed system dialog or the expired code: transport-class
+                // during pairing (AC3). A Storage failure during pairing keeps
+                // its own typed wording, never this one
+                getString(R.string.browser_msg_pairing_dialog_closed)
             key == BrowserMessageKey.TRANSPORT && reason is LocalAdbFailure.Transport ->
                 getString(R.string.browser_msg_transport_fmt, reason.kind)
-            lastAction == LastAction.PAIRING -> getString(R.string.browser_msg_pairing_dialog_closed)
             else -> getString(messageRes(key))
         }
         messageView.visibility = View.VISIBLE
@@ -290,11 +304,14 @@ class BrowserSessionActivity : AppCompatActivity() {
                 // UI does not keep offering actions that can only fail
                 if (e.failure is ChromeFailure.SelectionNotLive || e.failure is ChromeFailure.ChannelLost) {
                     selected = null
+                    lastRead = null
+                    readSelection = null
                 }
                 handler.post {
                     if (uiEpoch.get() == epoch) {
                         showChromeFailure(e.failure)
                         renderTabs()
+                        renderResult()
                     }
                 }
             } catch (e: Exception) {
@@ -414,10 +431,13 @@ class BrowserSessionActivity : AppCompatActivity() {
         val selection = selected ?: return
         val ctl = ctl()
         val read = ctl.readCookies(selection, extras)
-        lastRead = read
-        readSelection = selection
         handler.post {
             if (uiEpoch.get() != epoch) return@post
+            // assigned here, after the epoch check: an assignment on the
+            // executor could land after onStop's reset and resurrect a stale
+            // result
+            lastRead = read
+            readSelection = selection
             renderResult()
             syncButtons()
         }
