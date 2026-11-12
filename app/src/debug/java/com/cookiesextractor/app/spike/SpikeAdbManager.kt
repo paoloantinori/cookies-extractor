@@ -71,7 +71,15 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
         val failures = mutableListOf<String>()
         for (host in hosts.distinct()) {
             try {
-                if (pair(host, port, pairingCode)) return true to host
+                if (pair(host, port, pairingCode)) {
+                    // persist whatever key material just paired: the inherited
+                    // pair() reuses the in-memory key, and without this a
+                    // Forget (files deleted) followed by a successful re-pair
+                    // leaves nothing on disk, so the engine's identity gate
+                    // answers NoIdentity on every connect (device 12/11)
+                    storeIdentity(privateKey, certificate)
+                    return true to host
+                }
                 failures.add("$host: returned false")
             } catch (e: Exception) {
                 failures.add("$host: ${e.javaClass.simpleName}: ${e.message?.take(120)}")
