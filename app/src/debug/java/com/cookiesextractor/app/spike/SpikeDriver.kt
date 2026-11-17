@@ -2,6 +2,7 @@ package com.cookiesextractor.app.spike
 
 import com.cookiesextractor.app.browser.BrowserCookieExporter
 import com.cookiesextractor.app.browser.BrowserScreen
+import com.cookiesextractor.app.browser.reportUrl
 import com.cookiesextractor.app.browser.ChromeController
 import com.cookiesextractor.app.browser.ChromeControllerException
 import com.cookiesextractor.app.browser.Extractability
@@ -530,8 +531,7 @@ object SpikeDriver {
         return try {
             val selection = controller.select(targetId)
             val read = controller.readCookies(selection, extras)
-            val page = read.snapshot.url.substringBefore('?').substringBefore('#')
-            "read ok structured=${read.exported.structuredCookieCount} flat=${read.exported.flatCookieCount} page=${page.take(60)}"
+            "read ok structured=${read.exported.structuredCookieCount} flat=${read.exported.flatCookieCount} page=${reportUrl(read.snapshot.url, 60)}"
         } catch (e: ChromeControllerException) {
             "FAILED ${e.failure.javaClass.simpleName}: ${e.message?.take(200) ?: "no message"}"
         }

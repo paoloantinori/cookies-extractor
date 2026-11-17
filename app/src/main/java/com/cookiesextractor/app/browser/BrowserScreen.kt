@@ -30,3 +30,9 @@ object BrowserScreen {
     fun dispatch(action: String, args: List<String>): String =
         driver?.call(action, args) ?: NOT_ACTIVE
 }
+
+/** The one sanitized-URL reporting rule for driver output: query and fragment
+ *  stripped before truncation (queries can carry tokens; fragments never
+ *  identify a page). Used by the screen SPI and the spike's cookieExport. */
+fun reportUrl(url: String, maxChars: Int): String =
+    url.substringBefore('?').substringBefore('#').take(maxChars)

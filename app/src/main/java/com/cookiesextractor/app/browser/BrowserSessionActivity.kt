@@ -22,7 +22,12 @@ import com.cookiesextractor.app.localadb.BrowserSession
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -293,15 +298,15 @@ class BrowserSessionActivity : AppCompatActivity() {
         BrowserMessageKey.READ_REFUSED -> R.string.browser_msg_read_refused
     }
 
-    /** Runs [block] on the executor tagged with the current UI epoch; the
-     *  result applies only if that epoch still holds at render time, so an
-     *  onStop during the exchange cannot resurrect torn-down state. */
     /** The one guarded-execution core both the buttons and the COK-50 test
-     *  driver ride: epoch capture, the controller-failure mirroring, the typed
-     *  failure surface, and the epoch-checked posting live here exactly once.
-     *  Returns the block's report, or a FAILED line on failure. */
-    private fun executeGuarded(block: (Long) -> String): String {
-        val epoch = uiEpoch.get()
+     *  driver ride: the controller-failure mirroring, the typed failure
+     *  surface, and the epoch-checked posting live here exactly once. The
+     *  epoch is captured by the CALLER at submission time (main or driver
+     *  thread, before the executor enqueue): a task that starts after an
+     *  onStop bump runs with the stale pre-bump epoch and its posts are
+     *  discarded, so torn-down state cannot be resurrected. Returns the
+     *  block's report, or a FAILED line on failure. */
+    private fun executeGuarded(epoch: Long, block: (Long) -> String): String {
         return try {
             block(epoch)
         } catch (e: ChromeControllerException) {
@@ -326,9 +331,14 @@ class BrowserSessionActivity : AppCompatActivity() {
         }
     }
 
+    /** Runs [block] on the executor tagged with the submission-time UI epoch;
+     *  the result applies only if that epoch still holds at render time, so
+     *  an onStop during (or queued behind) the exchange cannot resurrect
+     *  torn-down state. */
     private fun runOnExecutor(action: LastAction, block: (Long) -> Unit) {
+        val epoch = uiEpoch.get()
         lastAction = action
-        executor.execute { executeGuarded { epoch -> block(epoch); "" } }
+        executor.execute { executeGuarded(epoch) { block(epoch); "" } }
     }
 
     private fun showTransportError(e: Exception) {
@@ -410,7 +420,7 @@ class BrowserSessionActivity : AppCompatActivity() {
 
     /** Selects by targetId and posts the render; returns the selection for
      *  callers that report (the row-tap path ignores it). */
-    private fun select(epoch: Long, targetId: String): com.cookiesextractor.app.browser.SelectedTab {
+    private fun select(epoch: Long, targetId: String): SelectedTab {
         val sel = ctl().select(targetId)
         handler.post {
             if (uiEpoch.get() != epoch) return@post
@@ -570,7 +580,7 @@ class BrowserSessionActivity : AppCompatActivity() {
      *  activity and a throwing block both degrade to a typed line, never a
      *  crash on the main thread. */
     private fun onUi(block: () -> String): String {
-        val latch = java.util.concurrent.CountDownLatch(1)
+        val latch = CountDownLatch(1)
         var out = "ui-unavailable"
         handler.post {
             out = if (isFinishing || isDestroyed) {
@@ -580,7 +590,7 @@ class BrowserSessionActivity : AppCompatActivity() {
             }
             latch.countDown()
         }
-        latch.await(3, java.util.concurrent.TimeUnit.SECONDS)
+        latch.await(3, TimeUnit.SECONDS)
         return out
     }
 
@@ -595,10 +605,11 @@ class BrowserSessionActivity : AppCompatActivity() {
      *  LocalAdbState, no string round-trips; a disabled button reports
      *  immediately instead of burning the window. */
     private fun awaitNextState(pre: LocalAdbState?, timeoutSeconds: Long): String {
+        // one deadline for both phases: the click's op may sit queued behind a
+        // long executor task, so leaving the pre-state can itself take a while
         val deadline = System.currentTimeMillis() + timeoutSeconds * 1000
         var state = engineState()
-        val settledDeadline = System.currentTimeMillis() + 10_000
-        while (state == pre && System.currentTimeMillis() < settledDeadline) {
+        while (state == pre && System.currentTimeMillis() < deadline) {
             Thread.sleep(250)
             state = engineState()
         }
@@ -608,12 +619,15 @@ class BrowserSessionActivity : AppCompatActivity() {
             Thread.sleep(500)
             state = engineState()
         }
-        return "${state?.javaClass?.simpleName ?: "NoConnector"}::[${messageLine()}]"
+        val settled = state
+        // messageView is a view: the report line is assembled on the main
+        // thread (engineState is a volatile read, safe anywhere)
+        return onUi { "${settled?.javaClass?.simpleName ?: "NoConnector"}::[${messageLine()}]" }
     }
 
     /** The connector-op shape: click the REAL button on the main thread, then
      *  wait for the engine to settle. */
-    private fun clickAndAwait(button: android.widget.Button, timeoutSeconds: Long): String {
+    private fun clickAndAwait(button: Button, timeoutSeconds: Long): String {
         // performClick fires the listener regardless of isEnabled (the gate
         // lives in touch dispatch), so check the UI's own gate here and the
         // connector's existence before any listener can dereference it
@@ -628,26 +642,26 @@ class BrowserSessionActivity : AppCompatActivity() {
     /** Executor op with a synchronous outcome: the SAME guarded core the
      *  buttons ride (executeGuarded), collected through a Future. */
     private fun submitScreenOp(timeoutSeconds: Long, block: (Long) -> String): String {
+        // epoch captured HERE, before the enqueue (same rule as runOnExecutor)
+        val epoch = uiEpoch.get()
         // the submit itself can race onDestroy's shutdownNow (the Driver
         // contract says implementations never throw): typed line, matching
         // LocalAdbConnector.submit's own discipline for the same race
-        val future: java.util.concurrent.Future<String> = try {
-            executor.submit(java.util.concurrent.Callable { executeGuarded(block) })
-        } catch (e: java.util.concurrent.RejectedExecutionException) {
+        val future: Future<String> = try {
+            executor.submit(Callable { executeGuarded(epoch, block) })
+        } catch (e: RejectedExecutionException) {
             return "FAILED screen: executor down"
         }
         return try {
-            future.get(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)
+            future.get(timeoutSeconds, TimeUnit.SECONDS)
         } catch (e: Exception) {
-            future.cancel(true)
+            // cancel(false): an interrupt would leak into the shared worker
+            // and the next connector op would read it as a real cancel; the
+            // epoch check already discards the late task's UI writes
+            future.cancel(false)
             "FAILED driver-timeout: ${e.javaClass.simpleName}"
         }
     }
-
-    /** The reporting URL rule shared with cookieExport: query and fragment
-     *  stripped before truncation. */
-    private fun reportUrl(url: String): String =
-        url.substringBefore('?').substringBefore('#').take(44)
 
     private fun screenState(): String = onUi {
         val chip = engineState()?.let { chipText(it) } ?: getString(R.string.browser_state_unsupported)
@@ -661,7 +675,7 @@ class BrowserSessionActivity : AppCompatActivity() {
                 is Extractability.Extractable -> ""
                 is Extractability.NotExtractable -> " (no: ${reasonText(e.reason)})"
             }
-            "${mark}${t.targetId.take(8)} ${reportUrl(t.url)}$reason"
+            "${mark}${t.targetId.take(8)} ${reportUrl(t.url, 44)}$reason"
         }
         "chip=$chip$sel$result msg=[${messageLine()}] tabs=${tabs.size}[$tabRows]"
     }
@@ -689,18 +703,28 @@ class BrowserSessionActivity : AppCompatActivity() {
             } else {
                 submitScreenOp(120) { epoch ->
                     val sel = select(epoch, id)
-                    "selected ${sel.targetId.take(8)} ${reportUrl(sel.url)}"
+                    "selected ${sel.targetId.take(8)} ${reportUrl(sel.url, 44)}"
                 }
             }
         }
-        "open" -> onUi { if (openChromeButton.performClick()) "chrome-launched" else "button-disabled (no selection?)" }
+        "open" -> {
+            // honest verdict: performClick returns true whenever a listener is
+            // set, so the launch conditions are checked, not the click result
+            if (selected == null) {
+                "FAILED open: no selection"
+            } else if (packageManager.getLaunchIntentForPackage(CHROME_PACKAGE) == null) {
+                "FAILED open: chrome missing"
+            } else {
+                onUi { openChromeButton.performClick(); "chrome-launched" }
+            }
+        }
         "extract" -> {
             val extras = args.filter { it.isNotBlank() }
             submitScreenOp(180) { epoch ->
                 val read = extract(epoch, extras)
                     ?: return@submitScreenOp "FAILED extract: no selection"
                 "read ok structured=${read.exported.structuredCookieCount} " +
-                    "flat=${read.exported.flatCookieCount} page=${reportUrl(read.snapshot.url)}"
+                    "flat=${read.exported.flatCookieCount} page=${reportUrl(read.snapshot.url, 44)}"
             }
         }
         "sharepreview" -> {
@@ -708,7 +732,7 @@ class BrowserSessionActivity : AppCompatActivity() {
             if (read == null) {
                 "FAILED sharepreview: nothing read"
             } else {
-                "share-preview len=${read.exported.structuredJson.length} page=${reportUrl(read.snapshot.url)}"
+                "share-preview len=${read.exported.structuredJson.length} page=${reportUrl(read.snapshot.url, 44)}"
             }
         }
         else -> "unknown screen op $action"
