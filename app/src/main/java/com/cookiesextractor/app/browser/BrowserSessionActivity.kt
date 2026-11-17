@@ -59,6 +59,9 @@ class BrowserSessionActivity : AppCompatActivity() {
     // fields below are read/written on the main thread via handler posts
     @Volatile private var controller: ChromeController? = null
 
+    /** This instance's registered COK-50 driver; see onStart. */
+    private var screenDriver: BrowserScreen.Driver? = null
+
     @Volatile private var selected: SelectedTab? = null
     @Volatile private var readSelection: SelectedTab? = null
     @Volatile private var lastRead: CookieRead? = null
@@ -293,31 +296,39 @@ class BrowserSessionActivity : AppCompatActivity() {
     /** Runs [block] on the executor tagged with the current UI epoch; the
      *  result applies only if that epoch still holds at render time, so an
      *  onStop during the exchange cannot resurrect torn-down state. */
-    private fun runOnExecutor(action: LastAction, block: (Long) -> Unit) {
+    /** The one guarded-execution core both the buttons and the COK-50 test
+     *  driver ride: epoch capture, the controller-failure mirroring, the typed
+     *  failure surface, and the epoch-checked posting live here exactly once.
+     *  Returns the block's report, or a FAILED line on failure. */
+    private fun executeGuarded(block: (Long) -> String): String {
         val epoch = uiEpoch.get()
-        lastAction = action
-        executor.execute {
-            try {
-                block(epoch)
-            } catch (e: ChromeControllerException) {
-                // the controller drops its selection on these; mirror it so the
-                // UI does not keep offering actions that can only fail
-                if (e.failure is ChromeFailure.SelectionNotLive || e.failure is ChromeFailure.ChannelLost) {
-                    selected = null
-                    lastRead = null
-                    readSelection = null
-                }
-                handler.post {
-                    if (uiEpoch.get() == epoch) {
-                        showChromeFailure(e.failure)
-                        renderTabs()
-                        renderResult()
-                    }
-                }
-            } catch (e: Exception) {
-                handler.post { if (uiEpoch.get() == epoch) showTransportError(e) }
+        return try {
+            block(epoch)
+        } catch (e: ChromeControllerException) {
+            // the controller drops its selection on these; mirror it so the
+            // UI does not keep offering actions that can only fail
+            if (e.failure is ChromeFailure.SelectionNotLive || e.failure is ChromeFailure.ChannelLost) {
+                selected = null
+                lastRead = null
+                readSelection = null
             }
+            handler.post {
+                if (uiEpoch.get() == epoch) {
+                    showChromeFailure(e.failure)
+                    renderTabs()
+                    renderResult()
+                }
+            }
+            "FAILED ${e.failure.javaClass.simpleName}: ${e.message?.take(140) ?: "no message"}"
+        } catch (e: Exception) {
+            handler.post { if (uiEpoch.get() == epoch) showTransportError(e) }
+            "FAILED ${e.javaClass.simpleName}: ${e.message?.take(140) ?: "no message"}"
         }
+    }
+
+    private fun runOnExecutor(action: LastAction, block: (Long) -> Unit) {
+        lastAction = action
+        executor.execute { executeGuarded { epoch -> block(epoch); "" } }
     }
 
     private fun showTransportError(e: Exception) {
@@ -328,14 +339,16 @@ class BrowserSessionActivity : AppCompatActivity() {
     /** The lazy-controller idiom in one place: rebuilt after teardown. */
     private fun ctl(): ChromeController = controller ?: newController().also { controller = it }
 
-    private fun refreshTabs(epoch: Long) {
-        val ctl = ctl()
-        val listed = ctl.list()
+    /** Lists tabs and posts the render; returns the count for callers that
+     *  report (the button path ignores it). */
+    private fun refreshTabs(epoch: Long): Int {
+        val listed = ctl().list()
         handler.post {
             if (uiEpoch.get() != epoch) return@post
             tabs = listed
             renderTabs()
         }
+        return listed.size
     }
 
     private fun renderTabs() {
@@ -395,9 +408,10 @@ class BrowserSessionActivity : AppCompatActivity() {
         is TabReason.EndpointNotAvailable -> getString(R.string.browser_reason_endpoint)
     }
 
-    private fun select(epoch: Long, targetId: String) {
-        val ctl = ctl()
-        val sel = ctl.select(targetId)
+    /** Selects by targetId and posts the render; returns the selection for
+     *  callers that report (the row-tap path ignores it). */
+    private fun select(epoch: Long, targetId: String): com.cookiesextractor.app.browser.SelectedTab {
+        val sel = ctl().select(targetId)
         handler.post {
             if (uiEpoch.get() != epoch) return@post
             // assigned after the epoch check: an executor-side assignment could
@@ -406,6 +420,7 @@ class BrowserSessionActivity : AppCompatActivity() {
             messageView.visibility = View.GONE
             renderTabs()
         }
+        return sel
     }
 
     private fun openChromeForLogin() {
@@ -430,10 +445,11 @@ class BrowserSessionActivity : AppCompatActivity() {
         messageView.visibility = View.VISIBLE
     }
 
-    private fun extract(epoch: Long, extras: List<String>) {
-        val selection = selected ?: return
-        val ctl = ctl()
-        val read = ctl.readCookies(selection, extras)
+    /** Reads the cookies and posts the result render; returns the read for
+     *  callers that report (the button path ignores it). */
+    private fun extract(epoch: Long, extras: List<String>): CookieRead? {
+        val selection = selected ?: return null
+        val read = ctl().readCookies(selection, extras)
         handler.post {
             if (uiEpoch.get() != epoch) return@post
             // assigned here, after the epoch check: an assignment on the
@@ -444,6 +460,7 @@ class BrowserSessionActivity : AppCompatActivity() {
             renderResult()
             syncButtons()
         }
+        return read
     }
 
     private fun checkedExtras(): List<String> =
@@ -503,6 +520,17 @@ class BrowserSessionActivity : AppCompatActivity() {
         refreshButton.isEnabled = connected
     }
 
+    override fun onStart() {
+        super.onStart()
+        // COK-50: the test SPI exists exactly while the screen does; onStop
+        // withdraws it before the teardown, so no driven action can outrun
+        // the lifecycle contract. The field remembers THIS instance's driver so
+        // a stacked instance finishing on top cannot null the foreground one's
+        // registration (framework order: bottom onStart runs before top onStop).
+        screenDriver = BrowserScreen.Driver { action, args -> dispatchScreenAction(action, args) }
+        BrowserScreen.driver = screenDriver
+    }
+
     /**
      * AC2: leaving the screen (background, another app, recents) closes the
      * connection, invalidates the session so every generation checks fail, and
@@ -513,6 +541,7 @@ class BrowserSessionActivity : AppCompatActivity() {
      * state, only the paired identity persists on disk.
      */
     override fun onStop() {
+        if (BrowserScreen.driver === screenDriver) BrowserScreen.driver = null
         uiEpoch.incrementAndGet()
         // cancel() joins the transport's reader thread (unbounded on a wedged
         // TLS read): never on the main thread. The session invalidation and
@@ -529,6 +558,161 @@ class BrowserSessionActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    // ------------------------------------------------------------------
+    // ------------------------------------------------------------------
+    // COK-50 test SPI: every screen action invokable without taps, driving
+    // the same state machines the buttons drive. Called from the debug
+    // driver's background thread; blocking is fine there. Reports carry
+    // statuses, ids, urls and counts; never cookie values, never share text.
+    // ------------------------------------------------------------------
+
+    /** Runs [block] on the main thread and waits briefly: a dead or dying
+     *  activity and a throwing block both degrade to a typed line, never a
+     *  crash on the main thread. */
+    private fun onUi(block: () -> String): String {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var out = "ui-unavailable"
+        handler.post {
+            out = if (isFinishing || isDestroyed) {
+                "ui-unavailable"
+            } else {
+                runCatching(block).getOrDefault("ui-error")
+            }
+            latch.countDown()
+        }
+        latch.await(3, java.util.concurrent.TimeUnit.SECONDS)
+        return out
+    }
+
+    private fun engineState(): LocalAdbState? =
+        if (::connector.isInitialized) connector.state() else null
+
+    private fun messageLine(): String =
+        messageView.text?.toString()?.take(120)?.replace("\n", " ") ?: ""
+
+    /** Waits for the engine to move past its pre-action state and past the
+     *  transient Pairing/Connecting, then reports the settled state. Typed on
+     *  LocalAdbState, no string round-trips; a disabled button reports
+     *  immediately instead of burning the window. */
+    private fun awaitNextState(pre: LocalAdbState?, timeoutSeconds: Long): String {
+        val deadline = System.currentTimeMillis() + timeoutSeconds * 1000
+        var state = engineState()
+        val settledDeadline = System.currentTimeMillis() + 10_000
+        while (state == pre && System.currentTimeMillis() < settledDeadline) {
+            Thread.sleep(250)
+            state = engineState()
+        }
+        while ((state is LocalAdbState.Pairing || state is LocalAdbState.Connecting) &&
+            System.currentTimeMillis() < deadline
+        ) {
+            Thread.sleep(500)
+            state = engineState()
+        }
+        return "${state?.javaClass?.simpleName ?: "NoConnector"}::[${messageLine()}]"
+    }
+
+    /** The connector-op shape: click the REAL button on the main thread, then
+     *  wait for the engine to settle. */
+    private fun clickAndAwait(button: android.widget.Button, timeoutSeconds: Long): String {
+        // performClick fires the listener regardless of isEnabled (the gate
+        // lives in touch dispatch), so check the UI's own gate here and the
+        // connector's existence before any listener can dereference it
+        if (!::connector.isInitialized) return "FAILED screen: no connector (adapterless build?)"
+        val pre = engineState()
+        val enabled = onUi { if (button.isEnabled) "" else "button-disabled" }
+        if (enabled == "button-disabled") return "button-disabled (state gate says no)"
+        onUi { button.performClick(); "" }
+        return awaitNextState(pre, timeoutSeconds)
+    }
+
+    /** Executor op with a synchronous outcome: the SAME guarded core the
+     *  buttons ride (executeGuarded), collected through a Future. */
+    private fun submitScreenOp(timeoutSeconds: Long, block: (Long) -> String): String {
+        // the submit itself can race onDestroy's shutdownNow (the Driver
+        // contract says implementations never throw): typed line, matching
+        // LocalAdbConnector.submit's own discipline for the same race
+        val future: java.util.concurrent.Future<String> = try {
+            executor.submit(java.util.concurrent.Callable { executeGuarded(block) })
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            return "FAILED screen: executor down"
+        }
+        return try {
+            future.get(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (e: Exception) {
+            future.cancel(true)
+            "FAILED driver-timeout: ${e.javaClass.simpleName}"
+        }
+    }
+
+    /** The reporting URL rule shared with cookieExport: query and fragment
+     *  stripped before truncation. */
+    private fun reportUrl(url: String): String =
+        url.substringBefore('?').substringBefore('#').take(44)
+
+    private fun screenState(): String = onUi {
+        val chip = engineState()?.let { chipText(it) } ?: getString(R.string.browser_state_unsupported)
+        val sel = selected?.let { " sel=${it.targetId.take(8)}" } ?: ""
+        val result = lastRead?.let {
+            " read=${it.exported.structuredCookieCount}/${it.exported.flatCookieCount}"
+        } ?: ""
+        val tabRows = tabs.joinToString(" | ") { t ->
+            val mark = if (t.targetId == selected?.targetId) "*" else ""
+            val reason = when (val e = t.extractability) {
+                is Extractability.Extractable -> ""
+                is Extractability.NotExtractable -> " (no: ${reasonText(e.reason)})"
+            }
+            "${mark}${t.targetId.take(8)} ${reportUrl(t.url)}$reason"
+        }
+        "chip=$chip$sel$result msg=[${messageLine()}] tabs=${tabs.size}[$tabRows]"
+    }
+
+    private fun dispatchScreenAction(action: String, args: List<String>): String = when (action) {
+        "state" -> screenState()
+        "pair" -> {
+            // fill the editable fields, then fire the REAL click handler: the
+            // driven path is the button path, lastAction included
+            onUi {
+                pairPort.setText(args.getOrNull(0) ?: "")
+                pairCode.setText(args.getOrNull(1) ?: "")
+                ""
+            }
+            clickAndAwait(pairButton, 120)
+        }
+        "connect" -> clickAndAwait(connectButton, 60)
+        "disconnect" -> clickAndAwait(disconnectButton, 15)
+        "forget" -> clickAndAwait(forgetButton, 15)
+        "refresh" -> submitScreenOp(120) { epoch -> "tabs=${refreshTabs(epoch)}" }
+        "select" -> {
+            val id = args.getOrNull(0)
+            if (id.isNullOrBlank()) {
+                "FAILED select: need targetId"
+            } else {
+                submitScreenOp(120) { epoch ->
+                    val sel = select(epoch, id)
+                    "selected ${sel.targetId.take(8)} ${reportUrl(sel.url)}"
+                }
+            }
+        }
+        "open" -> onUi { if (openChromeButton.performClick()) "chrome-launched" else "button-disabled (no selection?)" }
+        "extract" -> {
+            val extras = args.filter { it.isNotBlank() }
+            submitScreenOp(180) { epoch ->
+                val read = extract(epoch, extras)
+                    ?: return@submitScreenOp "FAILED extract: no selection"
+                "read ok structured=${read.exported.structuredCookieCount} " +
+                    "flat=${read.exported.flatCookieCount} page=${reportUrl(read.snapshot.url)}"
+            }
+        }
+        "sharepreview" -> {
+            val read = lastRead
+            if (read == null) {
+                "FAILED sharepreview: nothing read"
+            } else {
+                "share-preview len=${read.exported.structuredJson.length} page=${reportUrl(read.snapshot.url)}"
+            }
+        }
+        else -> "unknown screen op $action"
+    }
     private companion object {
         /** Chrome stable, verified by ChromeController's Browser.getVersion
          *  product check; the launch intent targets this package explicitly. */

@@ -30,8 +30,9 @@ class SpikeDriverReceiver : BroadcastReceiver() {
         // adb-shell-only tooling: any on-device app could send to this exported
         // receiver, and the driver can set or delete real Chrome cookies
         if (Binder.getCallingUid() != SHELL_UID) return
-        if (action in SpikeDriver.ENGINE_ACTIONS) {
-            // engineCheck can wait 60s+ (pairAuto cycles hosts at 15s each): the
+        if (action in SpikeDriver.ENGINE_ACTIONS || action == SpikeDriver.ACTION_SCREEN) {
+            // engineCheck can wait 60s+ (pairAuto cycles hosts at 15s each) and
+            // screen ops block up to 180s on the device-paced CDP exchanges: the
             // ~10s goAsync window would ANR; refuse with the right surface named
             Log.i(
                 SpikeDriver.TAG,

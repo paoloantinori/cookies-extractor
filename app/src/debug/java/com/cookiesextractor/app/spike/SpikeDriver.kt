@@ -1,6 +1,7 @@
 package com.cookiesextractor.app.spike
 
 import com.cookiesextractor.app.browser.BrowserCookieExporter
+import com.cookiesextractor.app.browser.BrowserScreen
 import com.cookiesextractor.app.browser.ChromeController
 import com.cookiesextractor.app.browser.ChromeControllerException
 import com.cookiesextractor.app.browser.Extractability
@@ -51,6 +52,7 @@ object SpikeDriver {
     const val ACTION_COOKIE_EXPORT = "cookies.spike.COOKIE_EXPORT"
     const val ACTION_DEVICE_COOKIE_SET = "cookies.spike.DEVICE_COOKIE_SET"
     const val ACTION_DEVICE_COOKIE_DELETE = "cookies.spike.DEVICE_COOKIE_DELETE"
+    const val ACTION_SCREEN = "cookies.spike.SCREEN"
     const val EXTRA_PORT = "port"
     const val EXTRA_CODE = "code"
     const val EXTRA_URL = "url"
@@ -59,6 +61,7 @@ object SpikeDriver {
     const val EXTRA_NAME = "name"
     const val EXTRA_VALUE = "value"
     const val EXTRA_FLAG = "flag"
+    const val EXTRA_OP = "op"
 
     /** Every driver extra in one place: the next --es lands here, not in four files. */
     data class DriverArgs(
@@ -70,7 +73,12 @@ object SpikeDriver {
         val name: String = "",
         val value: String = "",
         val flag: Int = 0,
+        val op: String = "",
     )
+
+    /** The one csv-arg splitter (extract urls, screen extras). */
+    private fun csvArgs(raw: String): List<String> =
+        raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
     fun argsFrom(intent: Intent?): DriverArgs = DriverArgs(
         port = intent?.getIntExtra(EXTRA_PORT, -1) ?: -1,
@@ -81,6 +89,7 @@ object SpikeDriver {
         name = intent?.getStringExtra(EXTRA_NAME).orEmpty(),
         value = intent?.getStringExtra(EXTRA_VALUE).orEmpty(),
         flag = intent?.getIntExtra(EXTRA_FLAG, 0) ?: 0,
+        op = intent?.getStringExtra(EXTRA_OP).orEmpty(),
     )
 
     /** Actions that need an ADB connection before their op runs. */
@@ -96,7 +105,7 @@ object SpikeDriver {
 
     /** Runs one action and returns the sanitized report line. Never throws. */
     fun dispatch(context: Context, action: String, args: DriverArgs): String = try {
-        val (port, code, url, targetId, extras, name, value, flag) = args
+        val (port, code, url, targetId, extras, name, value, flag, op) = args
         val appContext = context.applicationContext
         val ops = SpikeOps(appContext)
         when (action) {
@@ -164,7 +173,7 @@ object SpikeDriver {
             }
             ACTION_COOKIE_EXPORT -> {
                 // shell-side hygiene only; readCookies re-validates every entry for real
-                val extraList = extras.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                val extraList = csvArgs(extras)
                 val badExtra = extraList.firstOrNull { BrowserCookieExporter.checkUrl(it) != null }
                 when {
                     targetId.isBlank() -> "cookieExport: need --es targetId"
@@ -194,6 +203,21 @@ object SpikeDriver {
                         ops.ensureConnected(); deviceCookieDelete(ops, targetId, url, name)
                     }
                 }
+            }
+            ACTION_SCREEN -> {
+                // COK-50 test SPI: drive the Chrome-mode screen's own buttons and
+                // state machines without taps. op: state|pair|connect|disconnect|
+                // forget|refresh|select|open|extract|sharepreview via --es op;
+                // pair takes --ei port --es code, select takes --es targetId,
+                // extract takes --es extras (csv urls). The screen must be in
+                // the foreground; the receiver surface refuses this action.
+                val screenArgs = when (op) {
+                    "pair" -> listOf(port.toString(), code)
+                    "select" -> listOf(targetId)
+                    "extract" -> csvArgs(extras)
+                    else -> emptyList()
+                }
+                BrowserScreen.dispatch(op, screenArgs)
             }
             // no pre-validation: the engine's own reject() publishes the canonical
             // InvalidPort/InvalidPairingArguments states, which the report shows
