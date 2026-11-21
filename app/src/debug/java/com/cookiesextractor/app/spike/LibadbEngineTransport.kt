@@ -2,6 +2,7 @@ package com.cookiesextractor.app.spike
 
 import android.content.Context
 import com.cookiesextractor.app.localadb.AdbMdnsNameResult
+import com.cookiesextractor.app.localadb.AdbPeerPins
 import com.cookiesextractor.app.localadb.AdbMdnsNames
 import com.cookiesextractor.app.localadb.IdentityLoadResult
 import com.cookiesextractor.app.localadb.LocalAdbIdentity
@@ -12,17 +13,17 @@ import com.cookiesextractor.app.localadb.LocalAdbTransport
  * COK-48.2 debug adapter: binds the engine's transport and identity-store
  * boundaries to the libadb stack the spike proved (SpikeAdbManager). Debug source
  * set on purpose: the instrumented fork resolves only from mavenLocal, so the
- * release variant must not see it. The identity store is a VIEW over the
- * manager's own files: the manager generates and uses the key internally, the
- * engine only needs Present/Absent semantics plus pin storage.
+ * release variant must not see it. The identity store is the manager's sealed
+ * deposit: the manager generates and uses the key internally, the engine reads
+ * presence/corruption semantics and owns the pin column.
  *
- * COK-48.3 unit 4b: the peer id is the adbd key hash parsed from the mDNS
- * service name ([AdbMdnsNames]); it is discovered BEFORE every connect/pair and
- * remembered only when the manager's own connect/pair succeeded. The manager's
- * connection mechanics are untouched. Legacy pin: a stored "self" from pre-4b
- * code can never equal an 8-hex hash, so the first connect under this code
- * surfaces PeerChanged(pinned="self", seen=<hash>) and fails closed: recovery
- * is an explicit forget then re-pair, never a silent re-pin.
+ * COK-49: the peer id (the pinned value) is the SHA-256 of the peer TLS
+ * certificate's SPKI, captured by the fork at the handshake the connection (or
+ * the SPAKE2 pairing) actually authenticated; the mDNS service-name hash is a
+ * pre-connect guard (never connect to an unnameable advertisement) and nothing
+ * more. A legacy 8-hex pin can never equal the 64-hex digest, so the first
+ * connect under this rule fails closed as PeerChanged: recovery is an explicit
+ * forget then re-pair, never a silent re-pin.
  */
 class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
 
@@ -36,11 +37,15 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
     override fun pair(port: Int, pairingCode: String): String {
         // the pairing service advertises only while the phone's pairing dialog
         // is open, which is exactly when pairing is possible at all
-        val peerId = discoverPeerId(AdbMdnsNames.PAIRING_SERVICE_TYPE)
+        discoverPairingAdvertisement()
         val (ok, detail) = manager.pairAuto(port, pairingCode)
         if (!ok) throw IllegalStateException("pair failed: ${detail.take(120)}")
-        lastPeerId = peerId
-        return peerId
+        // the pin anchor is the certificate the SPAKE2-authenticated pairing
+        // handshake delivered: without it the pairing cannot be pinned
+        val certPin = AdbPeerPins.spkiSha256(manager.getLastPeerTlsCertificate())
+            ?: throw IllegalStateException("pair succeeded but the peer certificate was unavailable")
+        lastPeerId = certPin
+        return certPin
     }
 
     override fun connectAuto(): Boolean {
@@ -50,11 +55,7 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
         // different host:port than the one the app verified. A malformed name is
         // still a typed error before any connect (never an unnamed peer).
         val resolved = discoverer.resolveFirst(AdbMdnsNames.CONNECT_SERVICE_TYPE)
-        val peerId = when (val parsed = AdbMdnsNames.parseKeyHash(resolved.serviceName, resolved.serviceType)) {
-            is AdbMdnsNameResult.KeyHash -> parsed.hash
-            is AdbMdnsNameResult.Malformed ->
-                throw IllegalStateException("adb mdns name malformed: ${parsed.reason}")
-        }
+        requireNameableAdvertisement(resolved)
         // idempotent connect: the manager is process-shared (the spike driver
         // and the browser screen live in one process), and connecting an
         // already-connected manager fails; drop the stale connection first
@@ -64,7 +65,12 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
             manager.disconnect()
         }
         val established = manager.connectAt(resolved.host, resolved.port)
-        if (established) lastPeerId = peerId
+        if (established) {
+            // null when the TLS layer exposed no peer certificate: the engine's
+            // PeerUnidentifiable path then refuses the connection rather than
+            // pinning an unknown peer
+            lastPeerId = AdbPeerPins.spkiSha256(manager.getLastPeerTlsCertificate())
+        }
         return established
     }
 
@@ -75,15 +81,20 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
 
     override fun peerId(): String? = lastPeerId
 
-    /** Discovers the adbd advertisement and returns its key hash; a missing or
-     *  malformed advertisement is a typed error, never an unnamed connect. */
-    private fun discoverPeerId(serviceType: String): String {
-        val resolved = discoverer.resolveFirst(serviceType)
-        return when (val parsed = AdbMdnsNames.parseKeyHash(resolved.serviceName, resolved.serviceType)) {
-            is AdbMdnsNameResult.KeyHash -> parsed.hash
+    /** Guard, not identity: a malformed advertisement is a typed error before any
+     *  connect, because the app never connects to a peer it cannot name. The
+     *  hash itself is display material only (COK-49: the pin is the TLS cert). */
+    private fun requireNameableAdvertisement(resolved: AdbMdnsDiscoverer.Resolved) {
+        when (val parsed = AdbMdnsNames.parseKeyHash(resolved.serviceName, resolved.serviceType)) {
+            is AdbMdnsNameResult.KeyHash -> Unit
             is AdbMdnsNameResult.Malformed ->
                 throw IllegalStateException("adb mdns name malformed: ${parsed.reason}")
         }
+    }
+
+    /** Discovers the pairing advertisement and applies the same nameability guard. */
+    private fun discoverPairingAdvertisement() {
+        requireNameableAdvertisement(discoverer.resolveFirst(AdbMdnsNames.PAIRING_SERVICE_TYPE))
     }
 
     fun identityStore(): LocalAdbIdentityStore = object : LocalAdbIdentityStore {

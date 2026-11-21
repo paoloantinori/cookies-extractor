@@ -237,7 +237,10 @@ class BrowserSessionActivity : AppCompatActivity() {
         is LocalAdbState.Pairing -> getString(R.string.browser_state_pairing)
         is LocalAdbState.Paired -> getString(R.string.browser_state_paired)
         is LocalAdbState.Connecting -> getString(R.string.browser_state_connecting)
-        is LocalAdbState.Connected -> getString(R.string.browser_state_connected_fmt, state.peerId)
+        // the label is the pin's first 8 hex chars (COK-49: the peer id is the
+        // 64-hex SPKI digest of the TLS certificate): enough to recognize the
+        // peer, never the whole digest on one line
+        is LocalAdbState.Connected -> getString(R.string.browser_state_connected_fmt, state.peerId.take(8))
         is LocalAdbState.Disconnected -> getString(R.string.browser_state_disconnected)
         is LocalAdbState.Failed -> getString(R.string.browser_state_disconnected)
     }
