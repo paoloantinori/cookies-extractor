@@ -83,8 +83,11 @@ sealed interface IdentityLoadResult {
  * The transport boundary the connector drives. Implementations must be safe to
  * call from a single background executor thread; [disconnect] must additionally be
  * safe to call from any thread (it is the engine's cancel lever). [peerId] returns
- * the peer's advertised identity (for wireless debugging, the adbd key hash from
- * the mDNS service name) after a successful connect, or null before one.
+ * the peer's PINNED identity after a successful connect, or null before one: for
+ * this stack (COK-49) it is the 64-hex SHA-256 of the peer TLS certificate's
+ * SPKI, captured from the handshake the connection authenticated. An
+ * implementation that returns an unauthenticated advertisement string (e.g. the
+ * mDNS service-name hash) reintroduces the spoofable pin COK-49 removed.
  */
 interface LocalAdbTransport {
     /** Pairs with the same device's adbd (the adapter owns endpoint enumeration)

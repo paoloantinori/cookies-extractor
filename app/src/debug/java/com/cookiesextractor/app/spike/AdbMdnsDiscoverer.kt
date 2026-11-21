@@ -36,9 +36,9 @@ class AdbMdnsDiscoverer(private val context: Context) {
      * from the engine's single executor thread, so the platform's
      * one-active-resolve rule cannot be violated from here. When several
      * devices advertise (another phone's wireless debugging on the same LAN)
-     * the first answer wins and its correlation with the manager's own
-     * connection choice is not guaranteed; a wrong pair still surfaces as
-     * PeerChanged and fails closed, never as a silently wrong pin.
+     * the first answer wins; the transport's same-device check then refuses a
+     * foreign host before any connect, and a foreign cert fails closed as
+     * PeerChanged, never as a silently wrong pin.
      */
     fun resolveFirst(serviceType: String): Resolved {
         val nsd = context.getSystemService(Context.NSD_SERVICE) as NsdManager

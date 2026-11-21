@@ -106,11 +106,10 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
     /** Explicit-endpoint connect (COK-49): the caller's own mDNS resolution chose
      *  host and port, so the advertisement the app verified names the same peer
      *  the TLS handshake authenticates; the fork's internal discovery does not
-     *  run on this path (double-lookup close). */
-    fun connectAt(host: String, port: Int): Boolean {
-        setHostAddress(host)
-        return connect(port)
-    }
+     *  run on this path (double-lookup close). connect(host, port) sets the host
+     *  under the fork's connection lock: setHostAddress would write it unsafely
+     *  while the process-shared driver runs its own connects. */
+    fun connectAt(host: String, port: Int): Boolean = connect(host, port)
 
     fun connectLoopback(port: Int): Boolean = connect(port)
 
@@ -185,9 +184,13 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
     /** One-time move of the pre-COK-49 cleartext files into the sealed store; the
      *  legacy files ARE the identity envelope (PKCS8 bytes + PEM text, exactly
      *  what the old writer stored), so they migrate verbatim after a parse
-     *  validates them, and survive until the sealed copy has landed. */
+     *  validates them, and survive until the sealed copy has landed. Only an
+     *  ABSENT sealed store migrates: a transiently failed store must never be
+     *  clobbered later by an older cleartext identity (that would resurrect a
+     *  key adbd no longer knows and force a re-pair on every launch). */
     private fun migrateLegacyIfPresent() {
         if (!legacyKeyFile.exists() || !legacyCertFile.exists()) return
+        if (store.load() !is IdentityLoadResult.Absent) return
         val legacy = LocalAdbIdentity(legacyKeyFile.readBytes(), legacyCertFile.readText())
         if (parseIdentity(legacy) == null) return
         runCatching {

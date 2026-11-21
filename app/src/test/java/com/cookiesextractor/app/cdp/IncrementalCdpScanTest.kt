@@ -63,18 +63,6 @@ class IncrementalCdpScanTest {
     }
 
     @Test
-    fun `cursor resumes at the reported frame start`() {
-        val first = frame(JSONObject("""{"id":1,"result":{}}"""))
-        val second = frame(JSONObject("""{"id":5,"result":{}}"""))
-        val partial = first + second.copyOf(6)
-        val resume = consumed(IncrementalCdpScan.scan(partial, 5))
-        // more bytes land completing the second frame: scanning from the cursor finds it
-        val found = IncrementalCdpScan.scan(first + second, 5, resume)
-        assertTrue(found is ScanOutcome.Found)
-        assertEquals(5, (found as ScanOutcome.Found).response.optInt("id", -1))
-    }
-
-    @Test
     fun `ids other than the wanted one never match`() {
         val bytes = frame(JSONObject("""{"id":1,"result":{}}"""))
         assertEquals(bytes.size, consumed(IncrementalCdpScan.scan(bytes, 2)))

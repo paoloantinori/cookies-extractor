@@ -1,6 +1,7 @@
 package com.cookiesextractor.app.spike
 
 import com.cookiesextractor.app.cdp.IncrementalCdpScan
+import com.cookiesextractor.app.cdp.IncrementalDrain
 import com.cookiesextractor.app.cdp.WsFrames
 
 import android.util.Log
@@ -284,7 +285,7 @@ object CdpWire {
         // the response still queued), and frame-stream parsing desyncs on the
         // giant split WRTEs: drain everything until EOF (watchdog-bounded, some
         // peers never close), then parse offline from the buffer.
-        val buffer = java.io.ByteArrayOutputStream()
+        val drain = IncrementalDrain(id, WsFrames.DEFAULT_MAX_PAYLOAD)
         val chunk = ByteArray(16384)
         val watchdog = Thread {
             try {
@@ -299,39 +300,29 @@ object CdpWire {
         try {
             try {
                 var total = 0
-                // the unscanned tail only: the scan cursor keeps each byte parsed
-                // at most once across the drain (COK-49)
-                val pending = java.io.ByteArrayOutputStream()
+                var found: org.json.JSONObject? = null
                 while (total < 4_000_000) {
                     val n = input.read(chunk)
                     if (n < 0) break
-                    buffer.write(chunk, 0, n)
                     total += n
                     // COK-49: the peer that answers fast but closes late (or never)
                     // no longer costs EOF plus watchdog: hand back the response as
-                    // soon as it is complete in the landed bytes. Non-match outcomes
-                    // keep draining from the reported frame start; the offline parse
+                    // soon as it is complete in the landed bytes; the offline parse
                     // below stays the fallback for everything the scan cannot
                     // conclude, so the 7c2b3f9 parse-landed-on-abort semantics hold.
-                    pending.write(chunk, 0, n)
-                    val tail = pending.toByteArray()
-                    when (val scan = IncrementalCdpScan.scan(tail, id)) {
-                        is IncrementalCdpScan.ScanOutcome.Found -> return unpackResponse(scan.response, id)
-                        is IncrementalCdpScan.ScanOutcome.NoMatch -> {
-                            pending.reset()
-                            pending.write(tail, scan.consumedUpTo, tail.size - scan.consumedUpTo)
+                    when (val outcome = drain.offer(chunk, n)) {
+                        is IncrementalCdpScan.ScanOutcome.Found -> {
+                            found = outcome.response
+                            break
                         }
-                        is IncrementalCdpScan.ScanOutcome.Malformed -> {
-                            pending.reset()
-                            pending.write(tail, scan.consumedUpTo, tail.size - scan.consumedUpTo)
-                        }
-                        is IncrementalCdpScan.ScanOutcome.TooLarge -> { /* no usable cursor: keep the tail */ }
+                        else -> {}
                     }
                 }
+                found?.let { return unpackResponse(it, id) }
             } catch (e: Exception) {
                 // watchdog or peer close mid-drain: parse whatever landed
             }
-            val frames = buffer.toByteArray()
+            val frames = drain.bytes()
             when (val scan = IncrementalCdpScan.scan(frames, id)) {
                 is IncrementalCdpScan.ScanOutcome.Found -> {
                     // structure only, never content: CDP payloads carry cookie values

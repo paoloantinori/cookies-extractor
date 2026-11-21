@@ -182,8 +182,8 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
             if (params != null) message.put("params", params)
             output.write(WsFrames.encodeClientText(message.toString().toByteArray(Charsets.UTF_8)))
             output.flush()
-            val (drained, aborted) = drainResponse(raw.input(), watchdog, matchId = id)
-            parseMatchedResponse(drained, id, aborted)
+            val end = drainResponse(raw.input(), watchdog, matchId = id)
+            end.found?.let { unpackResponse(it) } ?: parseMatchedResponse(end.bytes, id, end.aborted)
         }
     }
 
@@ -273,58 +273,45 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
      * answer candidates. Returns the buffer plus whether the drain was aborted
      * (watchdog close or stream error) rather than ended at EOF.
      */
-    private fun drainResponse(input: InputStream, watchdog: Watchdog, matchId: Int? = null): Pair<ByteArray, Boolean> {
-        val buffer = ByteArrayOutputStream()
-        // the unscanned tail only: the scan cursor keeps each byte parsed at
-        // most once across the whole drain (COK-49), so the per-chunk cost is
-        // proportional to the tail, never to the total
-        val pending = ByteArrayOutputStream()
+    /** The drain end handed to the offline parse: the answer when the scan found
+     *  it mid-drain (no re-parse needed), else everything that landed. */
+    private class DrainEnd(val found: JSONObject?, val bytes: ByteArray, val aborted: Boolean)
+
+    private fun drainResponse(input: InputStream, watchdog: Watchdog, matchId: Int): DrainEnd {
+        val drain = IncrementalDrain(matchId, config.maxMessageBytes)
         val chunk = ByteArray(DRAIN_CHUNK)
-        var hitCap = false
         var aborted = false
+        var capped = false
+        var found: JSONObject? = null
         try {
             var total = 0
-            var stopped = false
-            while (total < config.maxTotalBytes && !stopped) {
+            while (total < config.maxTotalBytes) {
                 val read = input.read(chunk)
                 if (read < 0) break
-                buffer.write(chunk, 0, read)
                 total += read
-                if (matchId != null) {
-                    pending.write(chunk, 0, read)
-                    val tail = pending.toByteArray()
-                    when (val scan = IncrementalCdpScan.scan(tail, matchId)) {
-                        // the answer is complete in the landed bytes: stop draining
-                        is IncrementalCdpScan.ScanOutcome.Found -> stopped = true
-                        // no match, a split frame or a bad frame: keep draining and
-                        // rescan only from the reported frame start; the offline
-                        // parse below decides the bad-frame cases with full context
-                        is IncrementalCdpScan.ScanOutcome.NoMatch -> {
-                            pending.reset()
-                            pending.write(tail, scan.consumedUpTo, tail.size - scan.consumedUpTo)
-                        }
-                        is IncrementalCdpScan.ScanOutcome.Malformed -> {
-                            pending.reset()
-                            pending.write(tail, scan.consumedUpTo, tail.size - scan.consumedUpTo)
-                        }
-                        // a frame header over the bound carries no usable cursor:
-                        // keep the whole tail; the offline parse throws the typed error
-                        is IncrementalCdpScan.ScanOutcome.TooLarge -> Unit
+                // COK-49: the peer that answers fast but closes late (or never)
+                // no longer costs EOF plus watchdog: stop as soon as the awaited
+                // response is complete in the landed bytes
+                when (val outcome = drain.offer(chunk, read)) {
+                    is IncrementalCdpScan.ScanOutcome.Found -> {
+                        found = outcome.response
+                        break
                     }
+                    else -> {}
                 }
             }
             // the total cap binds the landed bytes, not the loop alone: an answer
             // found early still violates the budget if its bytes already passed it
-            hitCap = total >= config.maxTotalBytes
+            capped = total >= config.maxTotalBytes
         } catch (e: Exception) {
             // watchdog close or peer abort: the landed bytes may still hold the
             // complete answer, the offline parse decides
             aborted = true
         }
-        if (hitCap) throw CdpClientException(
+        if (capped) throw CdpClientException(
             CdpFailure.MessageTooLarge(config.maxTotalBytes.toLong(), config.maxTotalBytes),
         )
-        return buffer.toByteArray() to aborted
+        return DrainEnd(found, drain.bytes(), aborted)
     }
 
     /**

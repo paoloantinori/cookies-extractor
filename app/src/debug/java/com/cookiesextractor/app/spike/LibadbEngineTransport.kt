@@ -56,6 +56,7 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
         // still a typed error before any connect (never an unnamed peer).
         val resolved = discoverer.resolveFirst(AdbMdnsNames.CONNECT_SERVICE_TYPE)
         requireNameableAdvertisement(resolved)
+        requireOwnDevice(resolved.host)
         // idempotent connect: the manager is process-shared (the spike driver
         // and the browser screen live in one process), and connecting an
         // already-connected manager fails; drop the stale connection first
@@ -90,6 +91,22 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
             is AdbMdnsNameResult.Malformed ->
                 throw IllegalStateException("adb mdns name malformed: ${parsed.reason}")
         }
+    }
+
+    /** Same-device guarantee the old fork-internal discovery enforced (its
+     *  resolver only accepted hosts matching one of this device's own
+     *  addresses): the first advertisement on a shared LAN can be a NEIGHBOR's
+     *  adbd, and dialing it would TLS-handshake and first-time-pin a foreign
+     *  peer, so the resolved host must be one of ours before any connect. */
+    private fun requireOwnDevice(host: String) {
+        val own = runCatching {
+            java.net.NetworkInterface.getNetworkInterfaces().asSequence()
+                .filter { it.isUp }
+                .flatMap { it.inetAddresses.asSequence() }
+                .mapNotNull { it.hostAddress }
+                .toSet()
+        }.getOrDefault(emptySet())
+        if (host !in own) throw IllegalStateException("advertisement host is not this device")
     }
 
     fun identityStore(): LocalAdbIdentityStore = object : LocalAdbIdentityStore {
