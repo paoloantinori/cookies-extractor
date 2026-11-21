@@ -9,6 +9,15 @@
     <!-- COK-26: persisted JobScheduler jobs only re-materialize after a reboot with this -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- COK-48.5 fix (found via the COK-50 SPI): package visibility. With
+         targetSdk 30+ getLaunchIntentForPackage(com.android.chrome) answers
+         null without this declaration, so the screen's open-Chrome check
+         always reported Chrome missing on device. No permission is granted:
+         this only makes the package's launch intent visible to the query. -->
+    <queries>
+        <package android:name="com.android.chrome" />
+    </queries>
+
     <!-- Backup disabled (COK-25): the bookmark and share-template preferences are
          credential-adjacent (a template can embed token text; bookmarks name private
          services) and must not ride adb/cloud backups. Everything is re-creatable. -->
