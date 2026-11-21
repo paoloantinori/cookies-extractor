@@ -7,8 +7,6 @@ import com.cookiesextractor.app.localadb.IdentityLoadResult
 import com.cookiesextractor.app.localadb.LocalAdbIdentity
 import com.cookiesextractor.app.localadb.LocalAdbIdentityStore
 import com.cookiesextractor.app.localadb.LocalAdbTransport
-import com.cookiesextractor.app.localadb.PeerPinFile
-import java.io.File
 
 /**
  * COK-48.2 debug adapter: binds the engine's transport and identity-store
@@ -29,7 +27,7 @@ import java.io.File
 class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
 
     private val manager = SpikeAdbManager.get(context)
-    private val pins = PeerPinFile(File(context.filesDir, "localadb"))
+    private val deposit = manager.identityDeposit()
     private val discoverer = AdbMdnsDiscoverer(context)
 
     // volatile: cancel() disconnects from any thread while the executor sets it
@@ -46,18 +44,26 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
     }
 
     override fun connectAuto(): Boolean {
-        // discovery first: connecting without a nameable peer could only end as
-        // PeerUnidentifiable after the TLS handshake
-        val peerId = discoverPeerId(AdbMdnsNames.CONNECT_SERVICE_TYPE)
+        // ONE discovery (COK-49 double-lookup close): the resolved advertisement
+        // names the peer (label) AND supplies the endpoint the explicit connect
+        // uses, so the fork's internal discovery can no longer compose a
+        // different host:port than the one the app verified. A malformed name is
+        // still a typed error before any connect (never an unnamed peer).
+        val resolved = discoverer.resolveFirst(AdbMdnsNames.CONNECT_SERVICE_TYPE)
+        val peerId = when (val parsed = AdbMdnsNames.parseKeyHash(resolved.serviceName, resolved.serviceType)) {
+            is AdbMdnsNameResult.KeyHash -> parsed.hash
+            is AdbMdnsNameResult.Malformed ->
+                throw IllegalStateException("adb mdns name malformed: ${parsed.reason}")
+        }
         // idempotent connect: the manager is process-shared (the spike driver
-        // and the browser screen live in one process), and connectAuto on an
+        // and the browser screen live in one process), and connecting an
         // already-connected manager fails; drop the stale connection first
         // (device round 12/11: the screen's connect failed until the driver's
         // leftover connection was torn down)
         if (runCatching { manager.isConnected }.getOrDefault(false)) {
             manager.disconnect()
         }
-        val established = manager.connectAuto(context)
+        val established = manager.connectAt(resolved.host, resolved.port)
         if (established) lastPeerId = peerId
         return established
     }
@@ -81,15 +87,19 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
     }
 
     fun identityStore(): LocalAdbIdentityStore = object : LocalAdbIdentityStore {
-        override fun load(): IdentityLoadResult =
-            if (manager.hasIdentity()) IdentityLoadResult.Present(PLACEHOLDER) else IdentityLoadResult.Absent
+        // the real sealed deposit: presence AND corruption surface to the engine
+        // (the manager's keypair bytes stay internal to the manager)
+        override fun load(): IdentityLoadResult = when (val r = deposit.load()) {
+            is IdentityLoadResult.Present -> IdentityLoadResult.Present(PLACEHOLDER)
+            IdentityLoadResult.Absent -> IdentityLoadResult.Absent
+            IdentityLoadResult.Corrupt -> IdentityLoadResult.Corrupt
+        }
 
-        override fun storePeerPin(peerId: String) = pins.store(peerId)
+        override fun storePeerPin(peerId: String) = deposit.storePeerPin(peerId)
 
-        override fun peerPin(): String? = pins.read()
+        override fun peerPin(): String? = deposit.peerPin()
 
         override fun forget() {
-            pins.forget()
             manager.forgetIdentity()
         }
     }

@@ -22,9 +22,14 @@ class AdbMdnsDiscoverer(private val context: Context) {
     /** Bounded, sanitized failure; the engine maps it to a Transport failure. */
     class AdbMdnsException(message: String) : Exception(message)
 
-    /** Only the name and type are consumed: the pin needs the hash, nothing else.
-     *  Host and port come back with their consumer when one exists. */
-    data class Resolved(val serviceName: String, val serviceType: String)
+    /** Name, type and endpoint of the resolved advertisement: the single lookup
+     *  that feeds both the peer label and the explicit connect (COK-49). */
+    data class Resolved(
+        val serviceName: String,
+        val serviceType: String,
+        val host: String,
+        val port: Int,
+    )
 
     /**
      * Resolves the FIRST service of [serviceType] on the LAN. Only ever called
@@ -98,6 +103,8 @@ class AdbMdnsDiscoverer(private val context: Context) {
         return Resolved(
             serviceName = r.serviceName ?: "",
             serviceType = r.serviceType ?: "",
+            host = r.host?.hostAddress ?: throw AdbMdnsException("resolved without host: ${r.serviceName?.take(60)}"),
+            port = r.port,
         )
     }
 

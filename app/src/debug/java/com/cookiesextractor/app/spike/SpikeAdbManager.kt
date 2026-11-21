@@ -2,6 +2,10 @@ package com.cookiesextractor.app.spike
 
 import android.content.Context
 import android.os.Build
+import com.cookiesextractor.app.localadb.FileLocalAdbIdentityStore
+import com.cookiesextractor.app.localadb.IdentityLoadResult
+import com.cookiesextractor.app.localadb.KeystoreIdentityEncryptor
+import com.cookiesextractor.app.localadb.LocalAdbIdentity
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.AdbStream
 import org.bouncycastle.asn1.x500.X500Name
@@ -9,6 +13,7 @@ import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
 import org.bouncycastle.cert.X509v3CertificateBuilder
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.math.BigInteger
 import java.security.KeyFactory
@@ -23,16 +28,17 @@ import java.util.concurrent.TimeUnit
 /**
  * COK-48.1 spike manager: libadb-android against the adbd of the SAME device.
  *
- * Identity policy for the spike: a dedicated RSA keypair generated here and stored
- * PKCS8+PEM in app-private storage. This is spike-grade storage only; production
- * (COK-48.2) must move the key under Keystore protection or authenticated private
- * storage, and never reuse a desktop adbkey. Pairing codes are never persisted.
+ * Identity policy (COK-49): a dedicated RSA keypair generated here, stored ONLY in
+ * the Keystore-sealed deposit ([FileLocalAdbIdentityStore] + Keystore AES/GCM). The
+ * pre-COK-49 cleartext PKCS8+PEM files under files/spike-adb are migrated on first
+ * load and deleted once the sealed copy exists. Pairing codes are never persisted.
  */
 class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
 
-    private val dir = File(context.filesDir, "spike-adb")
-    private val keyFile = File(dir, "adb_key.pk8")
-    private val certFile = File(dir, "adb_cert.pem")
+    private val legacyDir = File(context.filesDir, "spike-adb")
+    private val legacyKeyFile = File(legacyDir, "adb_key.pk8")
+    private val legacyCertFile = File(legacyDir, "adb_cert.pem")
+    private val store = FileLocalAdbIdentityStore(File(context.filesDir, "localadb"), KeystoreIdentityEncryptor())
 
     private var privateKey: PrivateKey
     private var certificate: Certificate
@@ -90,6 +96,15 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
 
     fun connectAuto(context: Context): Boolean = connectTls(context, 10_000)
 
+    /** Explicit-endpoint connect (COK-49): the caller's own mDNS resolution chose
+     *  host and port, so the advertisement the app verified names the same peer
+     *  the TLS handshake authenticates; the fork's internal discovery does not
+     *  run on this path (double-lookup close). */
+    fun connectAt(host: String, port: Int): Boolean {
+        setHostAddress(host)
+        return connect(port)
+    }
+
     fun connectLoopback(port: Int): Boolean = connect(port)
 
     /** The one owner of DevTools socket selection: tries every candidate Chrome
@@ -109,10 +124,11 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
     }
 
     fun forgetIdentity() {
-        dir.listFiles()?.forEach { it.delete() }
+        legacyDir.listFiles()?.forEach { it.delete() }
+        store.forget()
     }
 
-    fun hasIdentity(): Boolean = keyFile.exists() && certFile.exists()
+    fun hasIdentity(): Boolean = store.load() is IdentityLoadResult.Present
 
     override fun getPrivateKey(): PrivateKey = privateKey
 
@@ -139,29 +155,64 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
         return keyPair.private to cert
     }
 
+    /** The manager's sealed deposit, shared with the engine adapter so presence,
+     *  corruption and the peer pin all read the same bytes. */
+    fun identityDeposit(): FileLocalAdbIdentityStore = store
+
     private fun storeIdentity(privateKey: PrivateKey, certificate: Certificate) {
-        dir.mkdirs()
-        keyFile.writeBytes(privateKey.encoded)
-        // android.util.Base64 (java.util.Base64 needs API 26, minSdk is 24), wrapped
-        // to the PEM 64-char line length by hand
-        val pem = android.util.Base64.encodeToString(certificate.encoded, android.util.Base64.NO_WRAP)
-        val body = pem.chunked(64).joinToString("\n")
-        certFile.writeText(
-            "-----BEGIN CERTIFICATE-----\n$body\n-----END CERTIFICATE-----\n",
-        )
+        store.store(LocalAdbIdentity(privateKey.encoded, pemOf(certificate)))
     }
 
     private fun loadIdentity(): Pair<PrivateKey, Certificate>? {
-        if (!keyFile.exists() || !certFile.exists()) return null
-        return try {
-            val key = KeyFactory.getInstance("RSA")
-                .generatePrivate(PKCS8EncodedKeySpec(keyFile.readBytes()))
-            val cert = CertificateFactory.getInstance("X.509")
-                .generateCertificates(certFile.inputStream()).first() as Certificate
-            key to cert
-        } catch (e: Exception) {
-            null
+        migrateLegacyIfPresent()
+        return when (val r = store.load()) {
+            is IdentityLoadResult.Present -> parseIdentity(r.identity)
+            // same recovery as the old unreadable-file path: regenerate; adbd then
+            // refuses the new key until the user re-pairs (fail-closed at the server)
+            is IdentityLoadResult.Corrupt -> null
+            IdentityLoadResult.Absent -> null
         }
+    }
+
+    /** One-time move of the pre-COK-49 cleartext files into the sealed store; the
+     *  legacy files survive until the sealed copy has landed. */
+    private fun migrateLegacyIfPresent() {
+        if (!legacyKeyFile.exists() || !legacyCertFile.exists()) return
+        val legacy = parseLegacyFiles() ?: return
+        runCatching {
+            store.store(LocalAdbIdentity(legacy.first.encoded, pemOf(legacy.second)))
+            legacyKeyFile.delete()
+            legacyCertFile.delete()
+            legacyDir.delete()
+        }
+    }
+
+    private fun parseLegacyFiles(): Pair<PrivateKey, Certificate>? = try {
+        val key = KeyFactory.getInstance("RSA")
+            .generatePrivate(PKCS8EncodedKeySpec(legacyKeyFile.readBytes()))
+        val cert = CertificateFactory.getInstance("X.509")
+            .generateCertificates(legacyCertFile.inputStream()).first() as Certificate
+        key to cert
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun parseIdentity(identity: LocalAdbIdentity): Pair<PrivateKey, Certificate>? = try {
+        val key = KeyFactory.getInstance("RSA")
+            .generatePrivate(PKCS8EncodedKeySpec(identity.privateKeyPkcs8))
+        val cert = CertificateFactory.getInstance("X.509")
+            .generateCertificate(ByteArrayInputStream(identity.certificatePem.toByteArray(Charsets.UTF_8)))
+        key to cert
+    } catch (e: Exception) {
+        null
+    }
+
+    // android.util.Base64 (java.util.Base64 needs API 26, minSdk is 24), wrapped
+    // to the PEM 64-char line length by hand
+    private fun pemOf(certificate: Certificate): String {
+        val pem = android.util.Base64.encodeToString(certificate.encoded, android.util.Base64.NO_WRAP)
+        val body = pem.chunked(64).joinToString("\n")
+        return "-----BEGIN CERTIFICATE-----\n$body\n-----END CERTIFICATE-----\n"
     }
 
     companion object {
