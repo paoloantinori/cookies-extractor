@@ -43,11 +43,17 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
     private var privateKey: PrivateKey
     private var certificate: Certificate
 
+    /** Presence flag, not a live load: init or the last successful store proved
+     *  the sealed identity readable, and no caller needs the decrypt per check
+     *  (the engine's connect gate reads the deposit's real load result). */
+    @Volatile private var identityPresent: Boolean = false
+
     init {
         setApi(Build.VERSION.SDK_INT)
         setHostAddress("127.0.0.1")
         setTimeout(15, TimeUnit.SECONDS)
         val id = loadIdentity() ?: generateIdentity().also { storeIdentity(it.first, it.second) }
+        identityPresent = true
         privateKey = id.first
         certificate = id.second
     }
@@ -84,6 +90,7 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
                     // leaves nothing on disk, so the engine's identity gate
                     // answers NoIdentity on every connect (device 12/11)
                     storeIdentity(privateKey, certificate)
+                    identityPresent = true
                     return true to host
                 }
                 failures.add("$host: returned false")
@@ -126,9 +133,10 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
     fun forgetIdentity() {
         legacyDir.listFiles()?.forEach { it.delete() }
         store.forget()
+        identityPresent = false
     }
 
-    fun hasIdentity(): Boolean = store.load() is IdentityLoadResult.Present
+    fun hasIdentity(): Boolean = identityPresent
 
     override fun getPrivateKey(): PrivateKey = privateKey
 
@@ -175,26 +183,19 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
     }
 
     /** One-time move of the pre-COK-49 cleartext files into the sealed store; the
-     *  legacy files survive until the sealed copy has landed. */
+     *  legacy files ARE the identity envelope (PKCS8 bytes + PEM text, exactly
+     *  what the old writer stored), so they migrate verbatim after a parse
+     *  validates them, and survive until the sealed copy has landed. */
     private fun migrateLegacyIfPresent() {
         if (!legacyKeyFile.exists() || !legacyCertFile.exists()) return
-        val legacy = parseLegacyFiles() ?: return
+        val legacy = LocalAdbIdentity(legacyKeyFile.readBytes(), legacyCertFile.readText())
+        if (parseIdentity(legacy) == null) return
         runCatching {
-            store.store(LocalAdbIdentity(legacy.first.encoded, pemOf(legacy.second)))
+            store.store(legacy)
             legacyKeyFile.delete()
             legacyCertFile.delete()
             legacyDir.delete()
         }
-    }
-
-    private fun parseLegacyFiles(): Pair<PrivateKey, Certificate>? = try {
-        val key = KeyFactory.getInstance("RSA")
-            .generatePrivate(PKCS8EncodedKeySpec(legacyKeyFile.readBytes()))
-        val cert = CertificateFactory.getInstance("X.509")
-            .generateCertificates(legacyCertFile.inputStream()).first() as Certificate
-        key to cert
-    } catch (e: Exception) {
-        null
     }
 
     private fun parseIdentity(identity: LocalAdbIdentity): Pair<PrivateKey, Certificate>? = try {

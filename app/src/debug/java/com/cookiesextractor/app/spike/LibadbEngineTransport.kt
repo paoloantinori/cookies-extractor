@@ -37,7 +37,7 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
     override fun pair(port: Int, pairingCode: String): String {
         // the pairing service advertises only while the phone's pairing dialog
         // is open, which is exactly when pairing is possible at all
-        discoverPairingAdvertisement()
+        requireNameableAdvertisement(discoverer.resolveFirst(AdbMdnsNames.PAIRING_SERVICE_TYPE))
         val (ok, detail) = manager.pairAuto(port, pairingCode)
         if (!ok) throw IllegalStateException("pair failed: ${detail.take(120)}")
         // the pin anchor is the certificate the SPAKE2-authenticated pairing
@@ -90,11 +90,6 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
             is AdbMdnsNameResult.Malformed ->
                 throw IllegalStateException("adb mdns name malformed: ${parsed.reason}")
         }
-    }
-
-    /** Discovers the pairing advertisement and applies the same nameability guard. */
-    private fun discoverPairingAdvertisement() {
-        requireNameableAdvertisement(discoverer.resolveFirst(AdbMdnsNames.PAIRING_SERVICE_TYPE))
     }
 
     fun identityStore(): LocalAdbIdentityStore = object : LocalAdbIdentityStore {

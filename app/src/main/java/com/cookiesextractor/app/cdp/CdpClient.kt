@@ -182,7 +182,7 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
             if (params != null) message.put("params", params)
             output.write(WsFrames.encodeClientText(message.toString().toByteArray(Charsets.UTF_8)))
             output.flush()
-            val (drained, aborted) = drainResponse(raw.input(), watchdog)
+            val (drained, aborted) = drainResponse(raw.input(), watchdog, matchId = id)
             parseMatchedResponse(drained, id, aborted)
         }
     }
@@ -273,19 +273,48 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
      * answer candidates. Returns the buffer plus whether the drain was aborted
      * (watchdog close or stream error) rather than ended at EOF.
      */
-    private fun drainResponse(input: InputStream, watchdog: Watchdog): Pair<ByteArray, Boolean> {
+    private fun drainResponse(input: InputStream, watchdog: Watchdog, matchId: Int? = null): Pair<ByteArray, Boolean> {
         val buffer = ByteArrayOutputStream()
+        // the unscanned tail only: the scan cursor keeps each byte parsed at
+        // most once across the whole drain (COK-49), so the per-chunk cost is
+        // proportional to the tail, never to the total
+        val pending = ByteArrayOutputStream()
         val chunk = ByteArray(DRAIN_CHUNK)
         var hitCap = false
         var aborted = false
         try {
             var total = 0
-            while (total < config.maxTotalBytes) {
+            var stopped = false
+            while (total < config.maxTotalBytes && !stopped) {
                 val read = input.read(chunk)
                 if (read < 0) break
                 buffer.write(chunk, 0, read)
                 total += read
+                if (matchId != null) {
+                    pending.write(chunk, 0, read)
+                    val tail = pending.toByteArray()
+                    when (val scan = IncrementalCdpScan.scan(tail, matchId)) {
+                        // the answer is complete in the landed bytes: stop draining
+                        is IncrementalCdpScan.ScanOutcome.Found -> stopped = true
+                        // no match, a split frame or a bad frame: keep draining and
+                        // rescan only from the reported frame start; the offline
+                        // parse below decides the bad-frame cases with full context
+                        is IncrementalCdpScan.ScanOutcome.NoMatch -> {
+                            pending.reset()
+                            pending.write(tail, scan.consumedUpTo, tail.size - scan.consumedUpTo)
+                        }
+                        is IncrementalCdpScan.ScanOutcome.Malformed -> {
+                            pending.reset()
+                            pending.write(tail, scan.consumedUpTo, tail.size - scan.consumedUpTo)
+                        }
+                        // a frame header over the bound carries no usable cursor:
+                        // keep the whole tail; the offline parse throws the typed error
+                        is IncrementalCdpScan.ScanOutcome.TooLarge -> Unit
+                    }
+                }
             }
+            // the total cap binds the landed bytes, not the loop alone: an answer
+            // found early still violates the budget if its bytes already passed it
             hitCap = total >= config.maxTotalBytes
         } catch (e: Exception) {
             // watchdog close or peer abort: the landed bytes may still hold the
@@ -308,30 +337,27 @@ class CdpClient(private val openStream: () -> CdpRawStream, private val config: 
      * per-frame bound itself (WsFrames.FrameTooLarge before any allocation).
      */
     private fun parseMatchedResponse(bytes: ByteArray, id: Int, aborted: Boolean): JSONObject {
-        if (bytes.isEmpty()) throw CdpClientException(
-            if (aborted) CdpFailure.DrainTimeout(config.drainTimeoutMs) else CdpFailure.ClosedBeforeResponse,
-        )
-        // offline parse after the drain end: a ping in the buffer gets its pong
-        // written to a dead sink, the stream is already unresponsive by construction
-        val reader = WsFrames.MessageReader(ByteArrayInputStream(bytes), ByteArrayOutputStream(), config.maxMessageBytes)
-        while (true) {
-            val text = try {
-                reader.nextMessage()
-            } catch (e: WsFrames.FrameTooLarge) {
-                throw CdpClientException(CdpFailure.MessageTooLarge(e.claimedBytes, e.limitBytes))
-            } catch (e: EOFException) {
-                throw CdpClientException(
-                    if (aborted) CdpFailure.DrainTimeout(config.drainTimeoutMs) else CdpFailure.MidFrameEof(bytes.size),
-                )
-            } ?: throw CdpClientException(
-                if (aborted) CdpFailure.DrainTimeout(config.drainTimeoutMs) else CdpFailure.ClosedBeforeResponse,
-            )
-            val parsed = try {
-                JSONObject(text)
-            } catch (e: JSONException) {
+        // the walk itself is owned by IncrementalCdpScan (COK-49); this maps its
+        // outcome onto the client's failure vocabulary, with the drain's
+        // aborted flag separating budget exhaustion from the peer's close
+        return when (val scan = IncrementalCdpScan.scan(bytes, id, maxPayloadBytes = config.maxMessageBytes)) {
+            is IncrementalCdpScan.ScanOutcome.Found -> unpackResponse(scan.response)
+            is IncrementalCdpScan.ScanOutcome.Malformed ->
                 throw CdpClientException(CdpFailure.MalformedPeer("message is not JSON"))
-            }
-            if (parsed.optInt("id", -1) == id) return unpackResponse(parsed)
+            is IncrementalCdpScan.ScanOutcome.TooLarge ->
+                throw CdpClientException(CdpFailure.MessageTooLarge(scan.claimedBytes, scan.limitBytes))
+            is IncrementalCdpScan.ScanOutcome.NoMatch ->
+                throw CdpClientException(
+                    if (aborted) {
+                        // the budget ran out before the answer did
+                        CdpFailure.DrainTimeout(config.drainTimeoutMs)
+                    } else if (scan.consumedUpTo == bytes.size) {
+                        // buffer ended between frames: the peer closed without answering
+                        CdpFailure.ClosedBeforeResponse
+                    } else {
+                        CdpFailure.MidFrameEof(bytes.size)
+                    },
+                )
         }
     }
 

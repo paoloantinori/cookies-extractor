@@ -299,6 +299,9 @@ object CdpWire {
         try {
             try {
                 var total = 0
+                // the unscanned tail only: the scan cursor keeps each byte parsed
+                // at most once across the drain (COK-49)
+                val pending = java.io.ByteArrayOutputStream()
                 while (total < 4_000_000) {
                     val n = input.read(chunk)
                     if (n < 0) break
@@ -306,30 +309,45 @@ object CdpWire {
                     total += n
                     // COK-49: the peer that answers fast but closes late (or never)
                     // no longer costs EOF plus watchdog: hand back the response as
-                    // soon as it is complete in the landed bytes. Inconclusive scans
-                    // (split frame, other ids, garbage) keep draining; the offline
-                    // parse below stays the fallback for everything the scan cannot
+                    // soon as it is complete in the landed bytes. Non-match outcomes
+                    // keep draining from the reported frame start; the offline parse
+                    // below stays the fallback for everything the scan cannot
                     // conclude, so the 7c2b3f9 parse-landed-on-abort semantics hold.
-                    val found = IncrementalCdpScan.findResponse(buffer.toByteArray(), id)
-                    if (found != null) return unpackResponse(found, id)
+                    pending.write(chunk, 0, n)
+                    val tail = pending.toByteArray()
+                    when (val scan = IncrementalCdpScan.scan(tail, id)) {
+                        is IncrementalCdpScan.ScanOutcome.Found -> return unpackResponse(scan.response, id)
+                        is IncrementalCdpScan.ScanOutcome.NoMatch -> {
+                            pending.reset()
+                            pending.write(tail, scan.consumedUpTo, tail.size - scan.consumedUpTo)
+                        }
+                        is IncrementalCdpScan.ScanOutcome.Malformed -> {
+                            pending.reset()
+                            pending.write(tail, scan.consumedUpTo, tail.size - scan.consumedUpTo)
+                        }
+                        is IncrementalCdpScan.ScanOutcome.TooLarge -> { /* no usable cursor: keep the tail */ }
+                    }
                 }
             } catch (e: Exception) {
                 // watchdog or peer close mid-drain: parse whatever landed
             }
-            val frames = java.io.ByteArrayInputStream(buffer.toByteArray())
-            val reader = WsFrames.MessageReader(frames, java.io.ByteArrayOutputStream(), WsFrames.DEFAULT_MAX_PAYLOAD)
-            while (true) {
-                val text = try {
-                    reader.nextMessage()
-                } catch (e: java.io.EOFException) {
-                    throw CdpException("mid-frame EOF after ${buffer.size()} drained bytes awaiting id $id")
-                } ?: throw CdpException(
-                    "websocket closed after ${buffer.size()} bytes awaiting id $id",
-                )
-                // structure only, never content: CDP payloads carry cookie values
-                Log.i("SpikeProbe", "CLIENT: msg len=${text.length} id=${runCatching { JSONObject(text).optInt("id", -1) }.getOrDefault(-1)}")
-                val parsed = JSONObject(text)
-                if (parsed.optInt("id", -1) == id) return unpackResponse(parsed, id)
+            val frames = buffer.toByteArray()
+            when (val scan = IncrementalCdpScan.scan(frames, id)) {
+                is IncrementalCdpScan.ScanOutcome.Found -> {
+                    // structure only, never content: CDP payloads carry cookie values
+                    Log.i("SpikeProbe", "CLIENT: matched response id=$id drained=${frames.size}")
+                    return unpackResponse(scan.response, id)
+                }
+                is IncrementalCdpScan.ScanOutcome.Malformed ->
+                    throw CdpException("malformed CDP message after ${frames.size} drained bytes awaiting id $id")
+                is IncrementalCdpScan.ScanOutcome.TooLarge ->
+                    throw CdpException("frame over bound (${scan.claimedBytes} > ${scan.limitBytes}) awaiting id $id")
+                is IncrementalCdpScan.ScanOutcome.NoMatch ->
+                    if (scan.consumedUpTo == frames.size) {
+                        throw CdpException("websocket closed after ${frames.size} bytes awaiting id $id")
+                    } else {
+                        throw CdpException("mid-frame EOF after ${frames.size} drained bytes awaiting id $id")
+                    }
             }
         } finally {
             watchdog.interrupt() // drain ended: no idle 8s sleeper left behind

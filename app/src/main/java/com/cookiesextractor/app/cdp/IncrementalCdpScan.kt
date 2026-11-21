@@ -5,39 +5,67 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 
 /**
- * COK-49 incremental drain scan: does the stream landed so far already hold a
- * COMPLETE framed WS text message carrying the CDP response with [id]? Pure over
- * bytes so the drain loop can ask after every chunk instead of waiting for EOF or
- * the watchdog (the measured peer answers fast but closes late or never, so the
- * old drain-to-EOF cost ~8s per command even when the answer was already in).
+ * COK-49: the one owner of the "find the CDP response with this id in the landed
+ * bytes" walk, shared by the production client's drain and the spike fallback.
+ * Pure over bytes so a drain loop can ask after every chunk instead of waiting
+ * for EOF or the watchdog (the measured peer answers fast but closes late or
+ * never, so drain-to-EOF cost ~8s per command even when the answer was in).
  *
- * Every non-conclusive outcome (buffer too short, a frame still split, no message
- * with that id yet, any parse error) is the same answer: null, keep draining. The
- * end-of-drain offline parse stays the fallback for everything this scan cannot
- * conclude, so the 7c2b3f9 parse-landed-bytes-on-abort semantics are unchanged.
+ * The [scan] walk is cursor-based: a caller that rescans as bytes land passes
+ * the previous [ScanOutcome.consumedUpTo] back as [from], so every byte is
+ * parsed exactly once across the whole drain (the tail after a split frame is
+ * the only part ever rescanned). Callers that ask about a finished buffer pass
+ * from = 0.
+ *
+ * [ScanOutcome.NoMatch] sub-shapes (buffer exhausted at a frame boundary vs a
+ * frame cut mid-way) are what the end-of-drain offline parse maps onto its
+ * closed-vs-mid-frame vocabulary; a frame the codec rejects or a complete frame
+ * that is not JSON is reported, not swallowed, so the same offline parse keeps
+ * deciding those with full context.
  */
 object IncrementalCdpScan {
 
-    fun findResponse(drained: ByteArray, id: Int): JSONObject? {
-        val reader = WsFrames.MessageReader(
-            ByteArrayInputStream(drained),
-            ByteArrayOutputStream(),
-            WsFrames.DEFAULT_MAX_PAYLOAD,
-        )
+    sealed interface ScanOutcome {
+        /** A complete framed message carried the response with [id]. */
+        data class Found(val response: JSONObject) : ScanOutcome
+
+        /** No match in the buffer. [consumedUpTo] is where the next scan must
+         *  start: the start of the split frame, or the buffer end when the tail
+         *  ended at a frame boundary. */
+        data class NoMatch(val consumedUpTo: Int) : ScanOutcome
+
+        /** A complete frame whose payload is not JSON. */
+        data class Malformed(val consumedUpTo: Int) : ScanOutcome
+
+        /** A frame header declared more payload than the bound allows. */
+        data class TooLarge(val claimedBytes: Long, val limitBytes: Int) : ScanOutcome
+    }
+
+    fun scan(drained: ByteArray, id: Int, from: Int = 0, maxPayloadBytes: Int = WsFrames.DEFAULT_MAX_PAYLOAD): ScanOutcome {
+        val input = ByteArrayInputStream(drained, from, drained.size - from)
+        val reader = WsFrames.MessageReader(input, ByteArrayOutputStream(), maxPayloadBytes)
+        var frameStart = from
         try {
             while (true) {
+                frameStart = from + (drained.size - from) - input.available()
                 val text = try {
                     reader.nextMessage()
                 } catch (e: java.io.EOFException) {
-                    // a frame is split across the buffer edge: not in yet
-                    return null
-                } ?: return null // clean end of the buffered bytes: no match landed
-                val parsed = JSONObject(text)
-                if (parsed.optInt("id", -1) == id) return parsed
+                    return ScanOutcome.NoMatch(frameStart)
+                } ?: return ScanOutcome.NoMatch(frameStart)
+                val parsed = try {
+                    JSONObject(text)
+                } catch (e: Exception) {
+                    return ScanOutcome.Malformed(frameStart)
+                }
+                if (parsed.optInt("id", -1) == id) return ScanOutcome.Found(parsed)
             }
+        } catch (e: WsFrames.FrameTooLarge) {
+            return ScanOutcome.TooLarge(e.claimedBytes, e.limitBytes)
         } catch (e: Exception) {
-            // malformed bytes or a frame the codec rejects: inconclusive, keep draining
-            return null
+            // any other codec rejection is as inconclusive as a split frame:
+            // report the tail so the caller keeps draining it
+            return ScanOutcome.NoMatch(frameStart)
         }
     }
 }
