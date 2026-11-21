@@ -1,5 +1,6 @@
 package com.cookiesextractor.app.spike
 
+import com.cookiesextractor.app.cdp.IncrementalCdpScan
 import com.cookiesextractor.app.cdp.WsFrames
 
 import android.util.Log
@@ -303,6 +304,14 @@ object CdpWire {
                     if (n < 0) break
                     buffer.write(chunk, 0, n)
                     total += n
+                    // COK-49: the peer that answers fast but closes late (or never)
+                    // no longer costs EOF plus watchdog: hand back the response as
+                    // soon as it is complete in the landed bytes. Inconclusive scans
+                    // (split frame, other ids, garbage) keep draining; the offline
+                    // parse below stays the fallback for everything the scan cannot
+                    // conclude, so the 7c2b3f9 parse-landed-on-abort semantics hold.
+                    val found = IncrementalCdpScan.findResponse(buffer.toByteArray(), id)
+                    if (found != null) return unpackResponse(found, id)
                 }
             } catch (e: Exception) {
                 // watchdog or peer close mid-drain: parse whatever landed
