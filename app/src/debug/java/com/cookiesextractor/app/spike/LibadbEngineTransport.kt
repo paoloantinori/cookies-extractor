@@ -37,19 +37,14 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
     // volatile: cancel() disconnects from any thread while the executor sets it
     @Volatile private var lastPeerId: String? = null
 
-    override fun pair(port: Int, pairingCode: String): String? {
-        // the pairing service advertises only while the phone's pairing dialog
-        // is open, which is exactly when pairing is possible at all
-        requireNameableAdvertisement(discoverer.resolveFirst(AdbMdnsNames.PAIRING_SERVICE_TYPE))
+    override fun pair(port: Int, pairingCode: String) {
+        // no advertisement lookup here: the dial targets this device's own
+        // addresses on the port the user read off the system dialog, so an
+        // mDNS guard would constrain nothing (it could even be a neighbor's
+        // pairing advertisement) and a closed dialog already surfaces fast
+        // through pairAuto's refused dials
         val (ok, detail) = manager.pairAuto(port, pairingCode)
         if (!ok) throw IllegalStateException("pair failed: ${detail.take(120)}")
-        // no pin from pairing: adbd presents DIFFERENT certificates to the
-        // pairing and the connect service (device 22/11: pairing SPKI
-        // f4bcd316..., connect SPKI 971252ca...; pinning the pairing one made
-        // every connect fail as PeerChanged), so the pin is the connect
-        // certificate the FIRST connect authenticates (same-device host check
-        // in front of it), and every later connect is held to it
-        return null
     }
 
     override fun connectAuto(): Boolean {

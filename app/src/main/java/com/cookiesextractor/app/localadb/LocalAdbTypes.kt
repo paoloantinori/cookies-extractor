@@ -92,13 +92,13 @@ sealed interface IdentityLoadResult {
  * mDNS service-name hash) reintroduces the spoofable pin COK-49 removed.
  */
 interface LocalAdbTransport {
-    /** Pairs with the same device's adbd (the adapter owns endpoint enumeration)
-     * and returns the peer id to pin, or null when this stack's pairing does
-     * not yield the connect identity (the pin is then deposited at the first
-     * successful connect, see [LocalAdbConnector.connect]); throws on transport
-     * error, false is not an option. */
+    /** Pairs with the same device's adbd (the adapter owns endpoint enumeration).
+     * Pairing never pins: adbd presents a different certificate to the pairing
+     * service than to the connect service (COK-49, observed on device), so the
+     * pin is deposited by the first successful connect ([LocalAdbConnector.connect]).
+     * Throws on transport error, false is not an option. */
     @Throws(Exception::class)
-    fun pair(port: Int, pairingCode: String): String?
+    fun pair(port: Int, pairingCode: String)
 
     /** Connects via mDNS auto-discovery of the same device's adbd; true when
      * established, false when no adbd answered (a port-specific loopback mode

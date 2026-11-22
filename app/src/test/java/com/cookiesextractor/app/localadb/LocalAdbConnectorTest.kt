@@ -56,14 +56,16 @@ class LocalAdbConnectorTest {
     }
 
     @Test
-    fun successfulPairPinsPeerButIsNotConnected() {
+    fun successfulPairIsPairedNotConnectedAndStoresNoPin() {
         val transport = FakeTransport()
         val store = FakeStore()
         val states = mutableListOf<LocalAdbState>()
         val c = connector(transport, store, states)
         c.pair(35000, "123456")
         assertEquals(1, transport.pairCalls)
-        assertEquals("peer-abc123", store.pin)
+        // COK-49: pairing never pins (adbd shows the pairing service a different
+        // certificate than the connect service)
+        assertNull(store.pin)
         // doc-1 contract: Paired non equivale a Connected
         assertEquals(LocalAdbState.Paired, states.last())
         assertEquals(0, transport.disconnectCount)
@@ -71,18 +73,16 @@ class LocalAdbConnectorTest {
     }
 
     @Test
-    fun pairWithoutAPinnablePeerIsStillPairedAndTheFirstConnectPins() {
-        // COK-49: adbd shows different certificates to the pairing and the
-        // connect service, so a transport may pair without naming the peer
+    fun theFirstConnectAfterPairingDepositsThePinItAuthenticated() {
         val spki = "a".repeat(64)
-        val transport = FakeTransport().apply { pairPeerId = null }
+        val transport = FakeTransport()
         // the adapter owns the identity bytes; the engine only gates on presence
         val store = FakeStore().apply { stored = LocalAdbIdentity(byteArrayOf(1), "pem") }
         val states = mutableListOf<LocalAdbState>()
         val c = connector(transport, store, states)
         c.pair(35000, "123456")
         assertEquals(LocalAdbState.Paired, states.last())
-        assertNull("pairing that does not name the connect identity must not pin", store.pin)
+        assertNull(store.pin)
         transport.peerIdAfterConnect = spki
         transport.connectAutoResult = true
         c.connect()

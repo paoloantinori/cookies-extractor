@@ -43,7 +43,7 @@ class LocalAdbConnector(
         }
         submit { myGeneration ->
             publish(myGeneration, LocalAdbState.Pairing)
-            val peerId = try {
+            try {
                 transport.pair(port, code)
             } catch (e: InterruptedException) {
                 throw e
@@ -51,17 +51,9 @@ class LocalAdbConnector(
                 publish(myGeneration, LocalAdbState.Failed(transportFailure(e)))
                 return@submit
             }
-            try {
-                // null: this stack's pairing does not name the connect identity
-                // (adbd presents different certificates to the pairing and the
-                // connect service), so nothing is pinned here and the first
-                // successful connect deposits the pin
-                if (peerId != null) identityStore.storePeerPin(peerId)
-            } catch (e: Exception) {
-                // the pairing itself succeeded; only the local pin write failed
-                publish(myGeneration, LocalAdbState.Failed(LocalAdbFailure.Storage))
-                return@submit
-            }
+            // no pin here: adbd presents a different certificate to the pairing
+            // service than to the connect one (COK-49), so the first successful
+            // connect deposits the pin
             publish(myGeneration, LocalAdbState.Paired)
         }
     }
@@ -96,7 +88,8 @@ class LocalAdbConnector(
                     }
                     val pin = identityStore.peerPin()
                     if (pin != null && pin != peerId) {
-                        // the peer is not the one this app paired with: refuse and close
+                        // the peer's certificate is not the one the first
+                        // connect pinned: refuse and close
                         transport.disconnect()
                         publish(myGeneration, LocalAdbState.Failed(LocalAdbFailure.PeerChanged(pin, peerId)))
                         return@submit
@@ -105,8 +98,8 @@ class LocalAdbConnector(
                         try {
                             identityStore.storePeerPin(peerId)
                         } catch (e: Exception) {
-                            // pair()'s Storage cause, and the established TLS
-                            // connection must not stay open under a failed state
+                            // the established TLS connection must not stay open
+                            // under a failed state
                             transport.disconnect()
                             publish(myGeneration, LocalAdbState.Failed(LocalAdbFailure.Storage))
                             return@submit

@@ -7,7 +7,6 @@ import java.util.concurrent.Executor
  * copy per boundary, so a boundary change updates exactly one fake).
  */
 open class FakeTransport : LocalAdbTransport {
-    var pairPeerId: String? = "peer-abc123"
     var pairThrows = false
     var pairCalls = 0
     var connectAutoResult = false
@@ -15,11 +14,9 @@ open class FakeTransport : LocalAdbTransport {
     var peerIdAfterConnect: String? = null
     var disconnectCount = 0
 
-    override fun pair(port: Int, pairingCode: String): String? {
+    override fun pair(port: Int, pairingCode: String) {
         pairCalls++
         if (pairThrows) throw RuntimeException("pair exploded")
-        peerIdAfterConnect = pairPeerId
-        return pairPeerId
     }
 
     override fun connectAuto(): Boolean {
