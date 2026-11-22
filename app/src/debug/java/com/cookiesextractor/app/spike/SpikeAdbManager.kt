@@ -3,6 +3,7 @@ package com.cookiesextractor.app.spike
 import android.content.Context
 import android.os.Build
 import com.cookiesextractor.app.localadb.FileLocalAdbIdentityStore
+import com.cookiesextractor.app.localadb.IdentityStorageException
 import com.cookiesextractor.app.localadb.IdentityLoadResult
 import com.cookiesextractor.app.localadb.KeystoreIdentityEncryptor
 import com.cookiesextractor.app.localadb.LocalAdbIdentity
@@ -48,6 +49,12 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
      *  (the engine's connect gate reads the deposit's real load result). */
     @Volatile private var identityPresent: Boolean = false
 
+    // serializes the pairing and connect peer-capture sequences against each
+    // other: the manager is process-shared with the spike driver, and the
+    // fork records "last peer" in process-wide fields
+    private val peerLock = Any()
+    @Volatile private var lastConnect: Certificate? = null
+
     init {
         setApi(Build.VERSION.SDK_INT)
         setHostAddress("127.0.0.1")
@@ -64,7 +71,10 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
      * (observed: the VPN address instead of loopback). Returns the host that paired,
      * or the sanitized failure list for the report.
      */
-    fun pairAuto(port: Int, pairingCode: String): Pair<Boolean, String> {
+    fun pairAuto(port: Int, pairingCode: String): Pair<Boolean, String> =
+        synchronized(peerLock) { pairAutoLocked(port, pairingCode) }
+
+    private fun pairAutoLocked(port: Int, pairingCode: String): Pair<Boolean, String> {
         val hosts = mutableListOf("127.0.0.1")
         try {
             val interfaces = java.net.NetworkInterface.getNetworkInterfaces()
@@ -89,11 +99,20 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
                     // Forget (files deleted) followed by a successful re-pair
                     // leaves nothing on disk, so the engine's identity gate
                     // answers NoIdentity on every connect (device 12/11)
-                    storeIdentity(privateKey, certificate)
+                    try {
+                        storeIdentity(privateKey, certificate)
+                    } catch (e: Exception) {
+                        // the device has paired this key: say what actually
+                        // failed instead of letting the loop report a closed
+                        // pairing dialog
+                        throw IdentityStorageException(e)
+                    }
                     identityPresent = true
                     return true to host
                 }
                 failures.add("$host: returned false")
+            } catch (e: IdentityStorageException) {
+                throw e
             } catch (e: Exception) {
                 failures.add("$host: ${e.javaClass.simpleName}: ${e.message?.take(120)}")
             }
@@ -109,7 +128,16 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
      *  run on this path (double-lookup close). connect(host, port) sets the host
      *  under the fork's connection lock: setHostAddress would write it unsafely
      *  while the process-shared driver runs its own connects. */
-    fun connectAt(host: String, port: Int): Boolean = connect(host, port)
+    fun connectAt(host: String, port: Int): Boolean = synchronized(peerLock) {
+        val established = connect(host, port)
+        lastConnect = if (established) lastPeerTlsCertificate else null
+        established
+    }
+
+    /** The TLS certificate of the last successful [connectAt] peer, captured
+     *  under [peerLock] before the fork's connection lock was released. */
+    fun lastConnectCertificate(): Certificate? = lastConnect
+
 
     fun connectLoopback(port: Int): Boolean = connect(port)
 
@@ -133,6 +161,7 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
         legacyDir.listFiles()?.forEach { it.delete() }
         store.forget()
         identityPresent = false
+        lastConnect = null
     }
 
     fun hasIdentity(): Boolean = identityPresent

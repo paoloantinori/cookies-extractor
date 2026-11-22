@@ -47,13 +47,25 @@ class LocalAdbConnector(
                 transport.pair(port, code)
             } catch (e: InterruptedException) {
                 throw e
+            } catch (e: IdentityStorageException) {
+                // the device paired this key; only the local write failed
+                publish(myGeneration, LocalAdbState.Failed(LocalAdbFailure.Storage))
+                return@submit
             } catch (e: Exception) {
                 publish(myGeneration, LocalAdbState.Failed(transportFailure(e)))
                 return@submit
             }
-            // no pin here: adbd presents a different certificate to the pairing
-            // service than to the connect one (COK-49), so the first successful
-            // connect deposits the pin
+            // pairing anchors no certificate (adbd sends only its random
+            // wireless GUID, COK-49), so a stale pin would survive a re-pair and
+            // lock the user out: drop it, the next connect deposits the
+            // certificate it authenticates
+            try {
+                identityStore.clearPeerPin()
+            } catch (e: Exception) {
+                // the device paired this key; only the local pin clear failed
+                publish(myGeneration, LocalAdbState.Failed(LocalAdbFailure.Storage))
+                return@submit
+            }
             publish(myGeneration, LocalAdbState.Paired)
         }
     }
@@ -86,7 +98,15 @@ class LocalAdbConnector(
                         publish(myGeneration, LocalAdbState.Failed(LocalAdbFailure.PeerUnidentifiable))
                         return@submit
                     }
-                    val pin = identityStore.peerPin()
+                    // an unreadable pin must not leave the established TLS
+                    // connection open under a failed state
+                    val pin = try {
+                        identityStore.peerPin()
+                    } catch (e: Exception) {
+                        transport.disconnect()
+                        publish(myGeneration, LocalAdbState.Failed(LocalAdbFailure.Storage))
+                        return@submit
+                    }
                     if (pin != null && pin != peerId) {
                         // the peer's certificate is not the one the first
                         // connect pinned: refuse and close

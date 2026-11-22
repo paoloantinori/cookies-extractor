@@ -56,15 +56,17 @@ class LocalAdbConnectorTest {
     }
 
     @Test
-    fun successfulPairIsPairedNotConnectedAndStoresNoPin() {
+    fun successfulPairIsPairedNotConnectedAndClearsAnyStalePin() {
         val transport = FakeTransport()
-        val store = FakeStore()
+        // a pin left by an earlier pairing or build: a re-pair must repair the
+        // PeerChanged it would otherwise cause on every connect
+        val store = FakeStore().apply { pin = "b".repeat(64) }
         val states = mutableListOf<LocalAdbState>()
         val c = connector(transport, store, states)
         c.pair(35000, "123456")
         assertEquals(1, transport.pairCalls)
-        // COK-49: pairing never pins (adbd shows the pairing service a different
-        // certificate than the connect service)
+        // COK-49: pairing anchors no certificate (adbd sends only its random
+        // wireless GUID), so it clears the pin for the next connect to deposit
         assertNull(store.pin)
         // doc-1 contract: Paired non equivale a Connected
         assertEquals(LocalAdbState.Paired, states.last())
@@ -109,6 +111,21 @@ class LocalAdbConnectorTest {
         c.connect()
         assertEquals(LocalAdbFailure.NoIdentity, (states.last() as LocalAdbState.Failed).reason)
         assertEquals(0, transport.disconnectCount)
+        assertFalse(c.isReady())
+    }
+
+    @Test
+    fun unreadablePinClosesTransportAndReportsStorage() {
+        val transport = FakeTransport().apply { connectAutoResult = true; peerIdAfterConnect = "a".repeat(64) }
+        val store = FakeStore().apply {
+            stored = LocalAdbIdentity(byteArrayOf(1), "pem")
+            readPinThrows = true
+        }
+        val states = mutableListOf<LocalAdbState>()
+        val c = connector(transport, store, states)
+        c.connect()
+        assertEquals(LocalAdbState.Failed(LocalAdbFailure.Storage), states.last())
+        assertEquals("the established connection must not stay open", 1, transport.disconnectCount)
         assertFalse(c.isReady())
     }
 

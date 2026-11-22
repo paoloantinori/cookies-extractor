@@ -69,7 +69,7 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
             // null when the TLS layer exposed no peer certificate: the engine's
             // PeerUnidentifiable path then refuses the connection rather than
             // pinning an unknown peer
-            lastPeerId = AdbPeerPins.spkiSha256(manager.getLastPeerTlsCertificate())
+            lastPeerId = AdbPeerPins.spkiSha256(manager.lastConnectCertificate())
         }
         return established
     }
@@ -120,6 +120,8 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
         override fun storePeerPin(peerId: String) = deposit.storePeerPin(peerId)
 
         override fun peerPin(): String? = deposit.peerPin()
+
+        override fun clearPeerPin() = deposit.clearPeerPin()
 
         override fun forget() {
             manager.forgetIdentity()

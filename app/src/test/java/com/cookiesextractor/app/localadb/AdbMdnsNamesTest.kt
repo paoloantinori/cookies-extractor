@@ -20,14 +20,6 @@ class AdbMdnsNamesTest {
     }
 
     @Test
-    fun pairingServiceCarriesTheSameNameShape() {
-        assertEquals(
-            AdbMdnsNameResult.KeyHash("b51d20e6"),
-            AdbMdnsNames.parseKeyHash("adb-b51d20e6-XDR829", AdbMdnsNames.PAIRING_SERVICE_TYPE),
-        )
-    }
-
-    @Test
     fun modelTailMayContainHyphens() {
         assertEquals(
             AdbMdnsNameResult.KeyHash("01234567"),

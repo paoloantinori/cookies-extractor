@@ -36,6 +36,7 @@ class FakeStore : LocalAdbIdentityStore {
     var pin: String? = null
     var corrupt = false
     var storePinThrows = false
+    var readPinThrows = false
 
     override fun load(): IdentityLoadResult = when {
         corrupt -> IdentityLoadResult.Corrupt
@@ -48,7 +49,14 @@ class FakeStore : LocalAdbIdentityStore {
         pin = peerId
     }
 
-    override fun peerPin(): String? = pin
+    override fun peerPin(): String? {
+        if (readPinThrows) throw RuntimeException("pin read exploded")
+        return pin
+    }
+
+    override fun clearPeerPin() {
+        pin = null
+    }
 
     override fun forget() {
         stored = null

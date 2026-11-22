@@ -115,7 +115,7 @@ dependencies {
     // from mavenLocal (settings.gradle.kts scopes it exclusively to this group):
     // the COK-48.7 instrumented build of the osservatorionessuno/libadb-android-bc
     // fork, publishToMavenLocal'd from ~/data/repo/personal/libadb-android-bc
-    // (3.5.2: same sources rebuilt from the published 3.5.1 sources jar plus the
+    // (3.5.3: same sources rebuilt from the published 3.5.1 sources jar plus the
     // COK-49 additive peer-certificate API).
     // No remote repository carries these coordinates; a machine without the local
     // artifact fails resolution by design. Pure-Java SPAKE2 (no LGPL native lib),
@@ -125,7 +125,7 @@ dependencies {
     // second write; evidence in
     // .audit/chrome-local-adb/research_libadb-localabstract-ws_2026-11-07.md).
     // Dual GPL-3.0-or-later OR Apache-2.0: used under Apache-2.0.
-    debugImplementation("io.github.muntashirakon:libadb:3.5.2")
+    debugImplementation("io.github.muntashirakon:libadb:3.5.3")
     debugImplementation("org.bouncycastle:bcpkix-jdk15to18:1.84")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")

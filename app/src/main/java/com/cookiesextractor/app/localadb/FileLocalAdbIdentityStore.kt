@@ -69,6 +69,8 @@ class FileLocalAdbIdentityStore(
 
     override fun peerPin(): String? = pins.read()
 
+    override fun clearPeerPin() = pins.forget()
+
     override fun forget() {
         identityFile.delete()
         pins.forget()

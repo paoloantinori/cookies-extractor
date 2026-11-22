@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * COK-48.3 unit 4b: resolves the phone's own adbd mDNS advertisement
- * (`_adb-tls-connect._tcp`, `_adb-tls-pairing._tcp`) through Android's
+ * (`_adb-tls-connect._tcp`) through Android's
  * NsdManager: service name plus host and port, bounded wait, typed failure.
  * Deliberately thin: this class only talks the Android system service; every
  * name-shape and type decision lives in the pure
@@ -37,8 +37,10 @@ class AdbMdnsDiscoverer(private val context: Context) {
      * one-active-resolve rule cannot be violated from here. When several
      * devices advertise (another phone's wireless debugging on the same LAN)
      * the first answer wins; the transport's same-device check then refuses a
-     * foreign host before any connect, and a foreign cert fails closed as
-     * PeerChanged, never as a silently wrong pin.
+     * foreign host before any connect. A foreign CERTIFICATE is refused as
+     * PeerChanged only once a pin exists: the first connect after a pairing
+     * deposits whatever certificate it authenticates (no pairing anchor exists
+     * on this adbd, COK-49).
      */
     fun resolveFirst(serviceType: String): Resolved {
         val nsd = context.getSystemService(Context.NSD_SERVICE) as NsdManager

@@ -1,19 +1,17 @@
 package com.cookiesextractor.app.localadb
 
 /**
- * COK-48.3 unit 4b: the adbd key hash out of an Android wireless-debugging mDNS
- * service name. adbd advertises `adb-<hash>-<model>` (measured on the phone
- * 2026-11-09: `adb-b51d20e6-XDR829._adb-tls-connect._tcp`): the hash is the
- * first label segment after the adb- prefix, exactly 8
- * hex characters; the model tail may itself contain hyphens and is not used.
- * The pairing service `_adb-tls-pairing._tcp` carries the same name shape, and
- * both names carry the SAME hash (one adbd key), so a pin written at pair time
- * matches the id seen at connect time. Pure Kotlin, no Android imports, so the
- * release variant carries the pin semantics (COK-48.5 wires discovery there);
- * the debug NsdManager wrapper only supplies the strings.
+ * COK-48.3 unit 4b: the adbd wireless GUID out of an Android wireless-debugging
+ * mDNS service name. adbd advertises `adb-<guid>-<model>` (measured on the phone
+ * 2026-11-09: `adb-b51d20e6-XDR829._adb-tls-connect._tcp`): the middle segment
+ * is exactly 8 hex characters and is the persisted `persist.adb.wifi.guid`
+ * (checked on the phone 2026-11-22): a random device id, NOT a key hash. It is
+ * a display label and a nameability guard only; the peer pin is the connect
+ * certificate's SPKI digest (COK-49, [AdbPeerPins]). Pure Kotlin, no Android
+ * imports; the debug NsdManager wrapper only supplies the strings.
  */
 sealed interface AdbMdnsNameResult {
-    /** The adbd key hash: exactly 8 lowercase hex characters. */
+    /** The adbd wireless GUID: exactly 8 lowercase hex characters. */
     data class KeyHash(val hash: String) : AdbMdnsNameResult
 
     data class Malformed(val reason: AdbMdnsNameRejection) : AdbMdnsNameResult
@@ -39,7 +37,6 @@ sealed interface AdbMdnsNameRejection {
 
 object AdbMdnsNames {
     const val CONNECT_SERVICE_TYPE = "_adb-tls-connect._tcp"
-    const val PAIRING_SERVICE_TYPE = "_adb-tls-pairing._tcp"
 
     private const val PREFIX = "adb-"
     private const val HASH_LENGTH = 8
@@ -68,7 +65,7 @@ object AdbMdnsNames {
         // while the RESOLVED NsdServiceInfo reports a leading dot on the phone's
         // ROM (measured 2026-11-09: "._adb-tls-connect._tcp")
         val normalized = serviceType.trim('.')
-        return normalized == CONNECT_SERVICE_TYPE || normalized == PAIRING_SERVICE_TYPE
+        return normalized == CONNECT_SERVICE_TYPE
     }
 
     private fun Char.isHex(): Boolean = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'

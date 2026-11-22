@@ -45,7 +45,7 @@ sealed interface LocalAdbFailure {
     /** Stored identity exists but cannot be read (corrupt or unreadable storage). */
     object CorruptIdentity : LocalAdbFailure
 
-    /** The peer's advertised identity differs from the pinned one. */
+    /** The peer's authenticated certificate differs from the pinned one. */
     data class PeerChanged(val pinned: String, val seen: String) : LocalAdbFailure
 
     /** The transport answered without error but no connection exists (wrong port,
@@ -56,8 +56,8 @@ sealed interface LocalAdbFailure {
      * impossible, so the connection is refused rather than pinned as "unknown". */
     object PeerUnidentifiable : LocalAdbFailure
 
-    /** The connection stack is fine but local persistence failed (pin or identity
-     * write): distinct from transport faults. */
+    /** The connection stack is fine but local persistence failed (identity
+     * write, pin read, clear or write): distinct from transport faults. */
     object Storage : LocalAdbFailure
 
     /** Transport-level error (class name plus bounded message; never protocol bytes). */
@@ -71,6 +71,10 @@ class LocalAdbIdentity(val privateKeyPkcs8: ByteArray, val certificatePem: Strin
 
     override fun hashCode(): Int = privateKeyPkcs8.contentHashCode() * 31 + certificatePem.hashCode()
 }
+
+/** The device has accepted the pairing but the local identity write failed: the
+ *  engine reports it as [LocalAdbFailure.Storage], never as a failed pairing. */
+class IdentityStorageException(cause: Throwable) : Exception(cause)
 
 /** Result of loading the stored identity: absent and corrupt are distinct outcomes. */
 sealed interface IdentityLoadResult {
@@ -127,8 +131,12 @@ interface LocalAdbIdentityStore {
     /** Stores or replaces the pinned peer identity. */
     fun storePeerPin(peerId: String)
 
-    /** The pinned peer identity, or null when nothing was ever pinned. */
+    /** The pinned peer identity, or null when nothing is pinned. */
     fun peerPin(): String?
+
+    /** Drops the pinned peer, keeping the identity: a successful pairing calls
+     *  this so the next connect pins the certificate it authenticates. */
+    fun clearPeerPin()
 
     /** Deletes identity and pin; safe when nothing is stored. */
     fun forget()

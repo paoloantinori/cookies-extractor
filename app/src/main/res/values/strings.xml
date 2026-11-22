@@ -137,7 +137,7 @@
     <string name="browser_msg_invalid_pairing_code">The code must be exactly 6 digits.</string>
     <string name="browser_msg_no_identity">No paired identity yet: tap Pair first.</string>
     <string name="browser_msg_corrupt_identity">The saved identity is unreadable: tap Forget credentials and pair again.</string>
-    <string name="browser_msg_peer_changed">The peer is not the one you paired with: connection refused.</string>
+    <string name="browser_msg_peer_changed">This is not the pinned device. Pair again to pin the device in front of you, or forget the credentials.</string>
     <string name="browser_msg_not_established">No answer: check that Wireless debugging is on, then try again.</string>
     <string name="browser_msg_peer_unidentifiable">The peer did not identify itself: connection refused.</string>
     <string name="browser_msg_storage">Saving locally failed.</string>
