@@ -54,6 +54,8 @@ object SpikeDriver {
     const val ACTION_DEVICE_COOKIE_SET = "cookies.spike.DEVICE_COOKIE_SET"
     const val ACTION_DEVICE_COOKIE_DELETE = "cookies.spike.DEVICE_COOKIE_DELETE"
     const val ACTION_SCREEN = "cookies.spike.SCREEN"
+    const val ACTION_NEW_TAB = "cookies.spike.NEW_TAB"
+    const val ACTION_CLOSE_TAB = "cookies.spike.CLOSE_TAB"
     const val EXTRA_PORT = "port"
     const val EXTRA_CODE = "code"
     const val EXTRA_URL = "url"
@@ -98,6 +100,7 @@ object SpikeDriver {
         ACTION_TARGETS, ACTION_WS_TEST, ACTION_LOOPBACK_TEST, ACTION_ECHO_TEST, ACTION_REVERSE_TEST,
         ACTION_FIXTURE, ACTION_FIXTURE_PAGE, ACTION_HTTPS, ACTION_COOKIE_SET, ACTION_READ_COOKIES,
         ACTION_CLEANUP, ACTION_DRIVER_RUN, ACTION_PROD_STACK, ACTION_COOKIE_EXPORT, ACTION_DEVICE_COOKIE_SET, ACTION_DEVICE_COOKIE_DELETE,
+        ACTION_NEW_TAB, ACTION_CLOSE_TAB,
     )
 
     /** Engine steps can wait 60s+: the broadcast receiver refuses them (the
@@ -158,6 +161,20 @@ object SpikeDriver {
             }
             ACTION_CLEANUP -> {
                 ops.ensureConnected(); ops.cleanupTabs()
+            }
+            ACTION_NEW_TAB -> {
+                // shell-side hygiene only; oneShot reports the device's own answer
+                val target = url.ifEmpty { "https://example.com/" }
+                if (!target.startsWith("http://", true) && !target.startsWith("https://", true)) {
+                    "newTab: bad --es url (absolute http/https required)"
+                } else {
+                    ops.ensureConnected(); newTab(ops, target)
+                }
+            }
+            ACTION_CLOSE_TAB -> {
+                if (targetId.isBlank()) "closeTab: need --es targetId" else {
+                    ops.ensureConnected(); closeTab(ops, targetId)
+                }
             }
             ACTION_DRIVER_RUN -> {
                 ops.ensureConnected(port); driverRun(ops)
@@ -425,6 +442,25 @@ object SpikeDriver {
      * rounds proved, but this sequence needs no page socket at all):
      * Target.createTarget(url) + Storage.getCookies + closeTarget cover the whole
      * proof on the browser endpoint alone. */
+    /** Device rounds: a tab created through the browser endpoint that STAYS
+     *  open (driverRun's proof tab is closed at the end of its sequence), so the
+     *  screen can select and extract from a tab that reports its browser
+     *  context. The id is an opaque tab handle, reported in full so the next
+     *  command can name it. */
+    private fun newTab(ops: SpikeOps, url: String): String {
+        val browserPath = CdpWire.browserWsPath(ops::openDevTools)
+        val id = CdpWire.oneShot(
+            ops::openDevTools, browserPath, 1, "Target.createTarget", JSONObject().put("url", url),
+        ).optString("targetId")
+        return "newTab: ${if (id.length >= 10) id else "CREATE FAILED"}"
+    }
+
+    private fun closeTab(ops: SpikeOps, targetId: String): String {
+        val browserPath = CdpWire.browserWsPath(ops::openDevTools)
+        CdpWire.closeTab(ops::openDevTools, browserPath, targetId)
+        return "closeTab: done"
+    }
+
     private fun driverRun(ops: SpikeOps): String {
         val lines = mutableListOf<String>()
         lines.add("connect: ${ops.manager.isConnected} host=${ops.manager.hostAddress}")
