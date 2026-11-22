@@ -152,4 +152,26 @@
     <string name="browser_msg_landing_not_http">The page landed on a non-http(s) address.</string>
     <string name="browser_msg_read_refused">Extraction refused: the answer cannot be used safely.</string>
     <string name="browser_msg_pairing_dialog_closed">Pairing failed: open the wireless dialog again and generate a new code.</string>
+    <!-- COK-52: pairing by notification. Android closes the system pairing dialog
+         as soon as its screen is paused, so the user stays in Settings and types
+         the code into this app's notification. -->
+    <string name="pairing_notif_channel_name">Chrome mode pairing</string>
+    <string name="pairing_notif_title_prompt">Pairing: enter the 6-digit code</string>
+    <string name="pairing_notif_text_prompt">In Settings, open Wireless debugging, tap Pair device with pairing code, then type its code here.</string>
+    <string name="pairing_notif_reply">Enter code</string>
+    <string name="pairing_notif_stop">Cancel pairing</string>
+    <string name="pairing_notif_service_not_found">No pairing service found. Open the pairing code dialog in Settings, then try again.</string>
+    <string name="pairing_notif_wrong_code">That code was rejected. Use the code shown now in Settings, then try again.</string>
+    <string name="pairing_notif_unreachable">The pairing service did not answer. Check that the code dialog is open in Settings, then try again.</string>
+    <string name="pairing_notif_title_failed">Pairing failed</string>
+    <string name="pairing_notif_timed_out">Pairing timed out. Start again from Cookie Extractor.</string>
+    <string name="pairing_notif_title_paired">Paired</string>
+    <string name="pairing_notif_text_paired">Go back to Cookie Extractor and tap Connect.</string>
+    <string name="pairing_intro_title">Pair with this phone</string>
+    <string name="pairing_intro_text">This app opens Developer options. There, open Wireless debugging and tap Pair device with pairing code, then type the code into this app\'s notification. You never leave Settings.</string>
+    <string name="pairing_intro_start">Start</string>
+    <string name="pairing_intro_manual">Enter port and code instead</string>
+    <string name="pairing_notifications_off">Notifications are off for this app: turn them on to pair, or enter the port and code.</string>
+    <string name="pairing_started">Pairing started: follow the notification.</string>
+    <string name="pairing_dev_options_missing">Developer options cannot be opened on this phone: open Settings yourself.</string>
 </resources>

@@ -1,0 +1,281 @@
+package com.cookiesextractor.app.browser
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.cookiesextractor.app.R
+import com.cookiesextractor.app.localadb.LocalAdbConnector
+import com.cookiesextractor.app.localadb.LocalAdbState
+import com.cookiesextractor.app.localadb.PairingFlow
+import com.cookiesextractor.app.localadb.PairingFlow.PairingNotice
+import com.cookiesextractor.app.localadb.PairingFlow.PairingNotice.Terminal
+import java.util.concurrent.Executors
+
+/**
+ * COK-52: pairing by notification. Android removes the system pairing dialog
+ * the moment its screen is paused, so the user must stay in Settings while the
+ * pairing happens: this short-lived foreground service posts a notification
+ * whose inline reply carries the 6-digit code, pairs through the same engine
+ * the screen uses, reports the typed outcome and stops. It exists only between
+ * an explicit tap on Pair and the outcome (success, a failure that cannot be
+ * retried, cancellation or the timeout): it never holds a connection, and
+ * nothing here is reachable from outside the app (not exported; every pending
+ * intent names this service or the app's own screen explicitly).
+ *
+ * The service is the maintainer-approved exception (22/11) to the "no
+ * foreground service" rule of the Chrome mode plan (doc-1), which stays in
+ * force for the connection itself.
+ *
+ * Every flow call runs on the main thread: the engine's executor and the port
+ * lookup post their results to the handler.
+ */
+class PairingService : Service() {
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val executor = Executors.newSingleThreadExecutor()
+    private var flow: PairingFlow? = null
+    private var lastNotice: PairingNotice = PairingNotice.Prompt
+    private var promoted = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        current = this
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, getString(R.string.pairing_notif_channel_name), NotificationManager.IMPORTANCE_HIGH),
+        )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> startFlow()
+            ACTION_REPLY -> {
+                val code = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_CODE)?.toString()
+                if (flow == null) {
+                    // recreated without its flow: prompt again and keep the
+                    // code the user just typed instead of dropping it
+                    startFlow()
+                }
+                if (code != null) flow?.codeEntered(code)
+            }
+            ACTION_STOP -> flow?.stop()
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        executor.shutdown()
+        if (current === this) current = null
+        super.onDestroy()
+    }
+
+    private fun startFlow() {
+        val factory = BrowserTransportProvider.factory
+        if (factory == null) {
+            // no transport in this build: the screen's own typed state
+            showNotice(PairingNotice.Failed(getString(R.string.browser_state_unsupported)), retryable = false)
+            finish()
+            return
+        }
+        val transport = factory.transport()
+        val engine = LocalAdbConnector(
+            transport = transport,
+            identityStore = factory.identityStore(),
+            executor = executor,
+            listener = { state ->
+                handler.post {
+                    when (state) {
+                        LocalAdbState.Paired -> flow?.paired()
+                        is LocalAdbState.Failed -> flow?.pairFailed(state.reason)
+                        else -> Unit
+                    }
+                }
+            },
+        )
+        flow = PairingFlow(
+            lookupPort = {
+                executor.execute {
+                    // advertised only while the system dialog is open
+                    val port = runCatching { transport.pairingPort() }.getOrNull()
+                    handler.post {
+                        val running = flow ?: return@post
+                        if (port != null) running.portFound(port) else running.portNotFound()
+                    }
+                }
+            },
+            pair = { port, code -> engine.pair(port, code) },
+            show = ::showNotice,
+            finish = { finish() },
+        ).also { it.start() }
+        handler.postDelayed({ flow?.timedOut() }, TIMEOUT_MS)
+    }
+
+    private fun showNotice(notice: PairingNotice, retryable: Boolean) {
+        lastNotice = notice
+        val (title, text) = when (notice) {
+            PairingNotice.Prompt ->
+                getString(R.string.pairing_notif_title_prompt) to getString(R.string.pairing_notif_text_prompt)
+            PairingNotice.InvalidCode ->
+                getString(R.string.pairing_notif_title_prompt) to getString(R.string.browser_msg_invalid_pairing_code)
+            PairingNotice.ServiceNotFound ->
+                getString(R.string.pairing_notif_title_prompt) to getString(R.string.pairing_notif_service_not_found)
+            PairingNotice.WrongCode ->
+                getString(R.string.pairing_notif_title_prompt) to getString(R.string.pairing_notif_wrong_code)
+            PairingNotice.Unreachable ->
+                getString(R.string.pairing_notif_title_prompt) to getString(R.string.pairing_notif_unreachable)
+            PairingNotice.Storage ->
+                getString(R.string.pairing_notif_title_failed) to getString(R.string.browser_msg_storage)
+            is PairingNotice.Failed ->
+                getString(R.string.pairing_notif_title_failed) to getString(R.string.browser_msg_transport_fmt, notice.detail)
+            PairingNotice.Paired ->
+                getString(R.string.pairing_notif_title_paired) to getString(R.string.pairing_notif_text_paired)
+            PairingNotice.TimedOut ->
+                getString(R.string.pairing_notif_title_failed) to getString(R.string.pairing_notif_timed_out)
+            // exhaustiveness for the terminal family; its leaves are handled above
+            is Terminal -> getString(R.string.pairing_notif_title_failed) to outcomeText(notice)
+        }
+        val builder = notification(title, text)
+            .setOngoing(retryable)
+            .setOnlyAlertOnce(notice !is Terminal)
+        if (retryable) {
+            builder.addAction(replyAction())
+            builder.addAction(stopAction())
+        }
+        // the first post promotes the service; later ones update its notification
+        val built = builder.build()
+        if (!promoted) {
+            promoted = true
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    ServiceCompat.startForeground(this, NOTIFICATION_ID, built, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                } else {
+                    startForeground(NOTIFICATION_ID, built)
+                }
+            } catch (e: Exception) {
+                // the system refused the promotion (background start limits):
+                // the notification alone still carries the reply, the pairing
+                // just loses the foreground-service protection
+                NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, built)
+            }
+        } else {
+            NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, built)
+        }
+    }
+
+    /** The one end of the service: the pairing notification goes away with
+     *  the foreground state, and a terminal outcome stays in the shade. A
+     *  cancellation or a retryable step says nothing more. */
+    private fun finish() {
+        handler.removeCallbacksAndMessages(null)
+        val outcome = lastNotice
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        if (outcome is Terminal) {
+            NotificationManagerCompat.from(this).notify(RESULT_ID, notification(outcomeTitle(outcome), outcomeText(outcome))
+                .setAutoCancel(true)
+                .build())
+        }
+        stopSelf()
+    }
+
+    private fun notification(title: String, text: String): NotificationCompat.Builder =
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(openScreen())
+
+    private fun outcomeTitle(notice: Terminal): String = getString(
+        if (notice is PairingNotice.Paired) R.string.pairing_notif_title_paired else R.string.pairing_notif_title_failed,
+    )
+
+    private fun outcomeText(notice: Terminal): String = when (notice) {
+        is PairingNotice.Paired -> getString(R.string.pairing_notif_text_paired)
+        is PairingNotice.Storage -> getString(R.string.browser_msg_storage)
+        is PairingNotice.TimedOut -> getString(R.string.pairing_notif_timed_out)
+        is PairingNotice.Failed -> getString(R.string.browser_msg_transport_fmt, notice.detail)
+        else -> getString(R.string.pairing_notif_title_failed)
+    }
+
+    private fun replyAction(): NotificationCompat.Action {
+        // mutable on purpose: the system attaches the typed text to this
+        // intent; its target is this service by explicit component
+        val reply = PendingIntent.getService(
+            this,
+            REQUEST_REPLY,
+            Intent(this, PairingService::class.java).setAction(ACTION_REPLY),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        return NotificationCompat.Action.Builder(
+            android.R.drawable.ic_menu_edit,
+            getString(R.string.pairing_notif_reply),
+            reply,
+        ).addRemoteInput(RemoteInput.Builder(KEY_CODE).setLabel(getString(R.string.browser_pair_code_hint)).build()).build()
+    }
+
+    private fun stopAction() = NotificationCompat.Action.Builder(
+        android.R.drawable.ic_menu_close_clear_cancel,
+        getString(R.string.pairing_notif_stop),
+        PendingIntent.getService(
+            this,
+            REQUEST_STOP,
+            Intent(this, PairingService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        ),
+    ).build()
+
+    private fun openScreen(): PendingIntent = PendingIntent.getActivity(
+        this,
+        REQUEST_OPEN,
+        Intent(this, BrowserSessionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    companion object {
+        const val TIMEOUT_MS = 10 * 60 * 1000L
+
+        private const val CHANNEL_ID = "browser_pairing"
+        private const val NOTIFICATION_ID = 27_000
+        private const val RESULT_ID = 27_001
+        private const val KEY_CODE = "code"
+        private const val ACTION_START = "com.cookiesextractor.app.browser.PAIRING_START"
+        private const val ACTION_REPLY = "com.cookiesextractor.app.browser.PAIRING_REPLY"
+        private const val ACTION_STOP = "com.cookiesextractor.app.browser.PAIRING_STOP"
+        private const val REQUEST_REPLY = 1
+        private const val REQUEST_STOP = 2
+        private const val REQUEST_OPEN = 3
+
+        /** The live instance, so the debug test driver can hand in a code the
+         *  way the notification reply does; null outside a pairing. */
+        @Volatile private var current: PairingService? = null
+
+        fun start(context: Context) {
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, PairingService::class.java).setAction(ACTION_START),
+            )
+        }
+
+        /** Test hook (debug driver only): gives [code] to the running flow. */
+        fun injectCode(code: String): Boolean {
+            val running = current?.flow ?: return false
+            running.codeEntered(code)
+            return true
+        }
+    }
+}

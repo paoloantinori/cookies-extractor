@@ -229,10 +229,15 @@ object SpikeDriver {
                 // state machines without taps. op: state|pair|connect|disconnect|
                 // forget|refresh|select|open|extract|sharepreview via --es op;
                 // pair takes --ei port --es code, select takes --es targetId,
-                // extract takes --es extras (csv urls). The screen must be in
-                // the foreground; the receiver surface refuses this action.
+                // extract takes --es extras (csv urls). pairstart launches the
+                // notification pairing (the screen then goes to Settings on
+                // its own) and paircode (--es code) delivers the code the way
+                // the notification reply would. The screen must be in the
+                // foreground for every op but paircode; the receiver surface
+                // refuses this action.
                 val screenArgs = when (op) {
                     "pair" -> listOf(port.toString(), code)
+                    "paircode" -> listOf(code)
                     "select" -> listOf(targetId)
                     "extract" -> csvArgs(extras)
                     else -> emptyList()

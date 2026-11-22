@@ -21,6 +21,9 @@ class PairingFlow(
     /** What the notification has to say. The retryable ones keep the reply
      *  action; the others end the flow. */
     sealed interface PairingNotice {
+        /** Ends the pairing: the shell shows it one last time after stopping. */
+        interface Terminal : PairingNotice
+
         /** Waiting for the code typed into the notification. */
         object Prompt : PairingNotice
 
@@ -34,14 +37,14 @@ class PairingFlow(
         /** The pairing port did not answer. */
         object Unreachable : PairingNotice
 
-        object Storage : PairingNotice
+        object Storage : Terminal
 
         /** Any other failure, with a bounded detail. */
-        data class Failed(val detail: String) : PairingNotice
+        data class Failed(val detail: String) : Terminal
 
-        object Paired : PairingNotice
+        object Paired : Terminal
 
-        object TimedOut : PairingNotice
+        object TimedOut : Terminal
     }
 
     private enum class Stage { Idle, WaitingForCode, ResolvingPort, Pairing, Done }

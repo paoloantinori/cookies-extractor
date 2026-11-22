@@ -13,7 +13,11 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.cookiesextractor.app.ExtraUrlsRepository
+import android.content.ActivityNotFoundException
+import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import com.cookiesextractor.app.R
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.cookiesextractor.app.ShareTemplateRepository
 import com.cookiesextractor.app.localadb.LocalAdbConnector
 import com.cookiesextractor.app.localadb.LocalAdbFailure
@@ -135,13 +139,60 @@ class BrowserSessionActivity : AppCompatActivity() {
         }
     }
 
+    // set once the user picks the port-and-code route: from then on the Pair
+    // button submits the fields instead of asking which route to take
+    private var manualPairing = false
+
+    /**
+     * COK-52: two ways to pair. The notification route keeps the user in
+     * Settings (Android closes the system pairing dialog the moment its screen
+     * is paused) and takes the code from this app's notification; the manual
+     * route is the split-screen fallback with the port and code typed here.
+     */
+    private fun showPairingChooser() {
+        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+            // without notifications the code has no way back
+            enterManualPairing()
+            messageView.text = getString(R.string.pairing_notifications_off)
+            return
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.pairing_intro_title)
+            .setMessage(R.string.pairing_intro_text)
+            .setPositiveButton(R.string.pairing_intro_start) { _, _ -> startPairingByNotification() }
+            .setNeutralButton(R.string.pairing_intro_manual) { _, _ -> enterManualPairing() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun startPairingByNotification() {
+        PairingService.start(this)
+        messageView.text = getString(R.string.pairing_started)
+        // opened from the foreground, before Settings covers this screen; the
+        // wireless debugging entry lives inside Developer options and has no
+        // public shortcut of its own
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+        } catch (e: ActivityNotFoundException) {
+            messageView.text = getString(R.string.pairing_dev_options_missing)
+        }
+    }
+
+    private fun enterManualPairing() {
+        manualPairing = true
+        pairPort.visibility = View.VISIBLE
+        pairCode.visibility = View.VISIBLE
+    }
+
     private fun wireButtons() {
         pairButton.setOnClickListener {
-            pairPort.visibility = View.VISIBLE
-            pairCode.visibility = View.VISIBLE
-            val port = pairPort.text.toString().toIntOrNull() ?: -1
             lastAction = LastAction.PAIRING
-            connector.pair(port, pairCode.text.toString())
+            if (manualPairing) {
+                val port = pairPort.text.toString().toIntOrNull() ?: -1
+                connector.pair(port, pairCode.text.toString())
+            } else {
+                showPairingChooser()
+            }
         }
         connectButton.setOnClickListener {
             lastAction = LastAction.CONNECTING
@@ -686,14 +737,26 @@ class BrowserSessionActivity : AppCompatActivity() {
     private fun dispatchScreenAction(action: String, args: List<String>): String = when (action) {
         "state" -> screenState()
         "pair" -> {
-            // fill the editable fields, then fire the REAL click handler: the
-            // driven path is the button path, lastAction included
+            // the driven route is the manual one (port and code given here):
+            // fill the editable fields, then fire the REAL click handler
             onUi {
+                manualPairing = true
+                enterManualPairing()
                 pairPort.setText(args.getOrNull(0) ?: "")
                 pairCode.setText(args.getOrNull(1) ?: "")
                 ""
             }
             clickAndAwait(pairButton, 120)
+        }
+        "pairstart" -> onUi {
+            startPairingByNotification()
+            "pairing-started"
+        }
+        "paircode" -> {
+            // the notification's reply, delivered in-process: the system
+            // pairing dialog must already be open in Settings
+            val accepted = PairingService.injectCode(args.firstOrNull().orEmpty())
+            if (accepted) "code-accepted" else "no-running-pairing"
         }
         "connect" -> clickAndAwait(connectButton, 60)
         "disconnect" -> clickAndAwait(disconnectButton, 15)

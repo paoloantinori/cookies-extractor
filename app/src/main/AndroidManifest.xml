@@ -8,6 +8,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- COK-26: persisted JobScheduler jobs only re-materialize after a reboot with this -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- COK-52: the only foreground service of the Chrome mode is the short-lived
+         pairing one; the connection itself never has one (doc-1). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <!-- COK-48.5 fix (found via the COK-50 SPI): package visibility. With
          targetSdk 30+ getLaunchIntentForPackage(com.android.chrome) answers
@@ -54,6 +58,16 @@
             android:name=".MonitorJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- COK-52: pairing by notification. Runs only from an explicit tap on
+             Pair until the outcome; no other component can start it. -->
+        <service
+            android:name=".browser.PairingService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="One-time pairing with this phone's own adb daemon while the system pairing dialog is open; stops at the outcome" />
+        </service>
     </application>
 
 </manifest>
