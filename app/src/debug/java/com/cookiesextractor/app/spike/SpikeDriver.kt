@@ -55,6 +55,7 @@ object SpikeDriver {
     const val ACTION_DEVICE_COOKIE_DELETE = "cookies.spike.DEVICE_COOKIE_DELETE"
     const val ACTION_SCREEN = "cookies.spike.SCREEN"
     const val ACTION_NEW_TAB = "cookies.spike.NEW_TAB"
+    const val ACTION_DIRECT_SOCKET = "cookies.spike.DIRECT_SOCKET"
     const val ACTION_CLOSE_TAB = "cookies.spike.CLOSE_TAB"
     const val EXTRA_PORT = "port"
     const val EXTRA_CODE = "code"
@@ -100,7 +101,7 @@ object SpikeDriver {
         ACTION_TARGETS, ACTION_WS_TEST, ACTION_LOOPBACK_TEST, ACTION_ECHO_TEST, ACTION_REVERSE_TEST,
         ACTION_FIXTURE, ACTION_FIXTURE_PAGE, ACTION_HTTPS, ACTION_COOKIE_SET, ACTION_READ_COOKIES,
         ACTION_CLEANUP, ACTION_DRIVER_RUN, ACTION_PROD_STACK, ACTION_COOKIE_EXPORT, ACTION_DEVICE_COOKIE_SET, ACTION_DEVICE_COOKIE_DELETE,
-        ACTION_NEW_TAB, ACTION_CLOSE_TAB,
+        ACTION_NEW_TAB, ACTION_CLOSE_TAB, ACTION_DIRECT_SOCKET,
     )
 
     /** Engine steps can wait 60s+: the broadcast receiver refuses them (the
@@ -126,6 +127,7 @@ object SpikeDriver {
             }
             ACTION_DISCONNECT -> ops.disconnect()
             ACTION_FORGET -> ops.forget()
+            ACTION_DIRECT_SOCKET -> directSocketProbe()
             ACTION_STATUS -> "identity=${ops.manager.hasIdentity()} connected=${runCatching { ops.manager.isConnected }.getOrDefault(false)}"
             ACTION_TARGETS -> {
                 ops.ensureConnected(); ops.listTargets()
@@ -447,6 +449,36 @@ object SpikeDriver {
      *  screen can select and extract from a tab that reports its browser
      *  context. The id is an opaque tab handle, reported in full so the next
      *  command can name it. */
+    /** COK-52 probe: can this app reach Chrome's DevTools socket WITHOUT adb?
+     *  SELinux policy is expected to refuse connectto on another app's socket;
+     *  the answer decides whether pairing can leave the design. Structure only:
+     *  /json/version carries no page or cookie data. */
+    private fun directSocketProbe(): String =
+        SpikeOps.DEVTOOLS_SOCKETS.joinToString(" | ") { name ->
+            var sock: android.net.LocalSocket? = null
+            try {
+                sock = android.net.LocalSocket()
+                // connect first: the read timeout cannot be set on a socket
+                // that has not been created yet ("socket not created")
+                sock.connect(
+                    android.net.LocalSocketAddress(name, android.net.LocalSocketAddress.Namespace.ABSTRACT),
+                )
+                sock.soTimeout = 3000
+                sock.outputStream.write(
+                    "GET /json/version HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".toByteArray(Charsets.UTF_8),
+                )
+                val buf = ByteArray(2048)
+                val n = sock.inputStream.read(buf)
+                val status = String(buf, 0, n.coerceAtLeast(0), Charsets.UTF_8)
+                    .lineSequence().firstOrNull { it.startsWith("HTTP/") }
+                "direct[$name]: connected, $status"
+            } catch (e: Exception) {
+                "direct[$name]: ${e.javaClass.simpleName}: ${e.message?.take(120) ?: "no message"}"
+            } finally {
+                runCatching { sock?.close() }
+            }
+        }
+
     private fun newTab(ops: SpikeOps, url: String): String {
         val browserPath = CdpWire.browserWsPath(ops::openDevTools)
         val id = CdpWire.oneShot(
