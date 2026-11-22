@@ -14,8 +14,10 @@ sealed interface LocalAdbState {
     /** A user-initiated pairing is in flight. */
     object Pairing : LocalAdbState
 
-    /** Pairing succeeded (identity exists, peer pinned) but NO connection was
-     * established: doc-1's contract "Paired non equivale a Connected". */
+    /** Pairing succeeded (identity exists) but NO connection was established:
+     * doc-1's contract "Paired non equivale a Connected". The peer pin is
+     * deposited at the first successful connect whenever pairing did not name
+     * the connect identity. */
     object Paired : LocalAdbState
 
     /** A user-initiated connection attempt is in flight against [host]. */
@@ -91,9 +93,12 @@ sealed interface IdentityLoadResult {
  */
 interface LocalAdbTransport {
     /** Pairs with the same device's adbd (the adapter owns endpoint enumeration)
-     * and returns the peer id; throws on transport error, false is not an option. */
+     * and returns the peer id to pin, or null when this stack's pairing does
+     * not yield the connect identity (the pin is then deposited at the first
+     * successful connect, see [LocalAdbConnector.connect]); throws on transport
+     * error, false is not an option. */
     @Throws(Exception::class)
-    fun pair(port: Int, pairingCode: String): String
+    fun pair(port: Int, pairingCode: String): String?
 
     /** Connects via mDNS auto-discovery of the same device's adbd; true when
      * established, false when no adbd answered (a port-specific loopback mode

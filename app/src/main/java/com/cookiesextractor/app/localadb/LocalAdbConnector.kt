@@ -52,7 +52,11 @@ class LocalAdbConnector(
                 return@submit
             }
             try {
-                identityStore.storePeerPin(peerId)
+                // null: this stack's pairing does not name the connect identity
+                // (adbd presents different certificates to the pairing and the
+                // connect service), so nothing is pinned here and the first
+                // successful connect deposits the pin
+                if (peerId != null) identityStore.storePeerPin(peerId)
             } catch (e: Exception) {
                 // the pairing itself succeeded; only the local pin write failed
                 publish(myGeneration, LocalAdbState.Failed(LocalAdbFailure.Storage))

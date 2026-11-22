@@ -2,8 +2,8 @@ package com.cookiesextractor.app.spike
 
 import android.content.Context
 import com.cookiesextractor.app.localadb.AdbMdnsNameResult
-import com.cookiesextractor.app.localadb.AdbPeerPins
 import com.cookiesextractor.app.localadb.AdbMdnsNames
+import com.cookiesextractor.app.localadb.AdbPeerPins
 import com.cookiesextractor.app.localadb.IdentityLoadResult
 import com.cookiesextractor.app.localadb.LocalAdbIdentity
 import com.cookiesextractor.app.localadb.LocalAdbIdentityStore
@@ -18,8 +18,11 @@ import com.cookiesextractor.app.localadb.LocalAdbTransport
  * presence/corruption semantics and owns the pin column.
  *
  * COK-49: the peer id (the pinned value) is the SHA-256 of the peer TLS
- * certificate's SPKI, captured by the fork at the handshake the connection (or
- * the SPAKE2 pairing) actually authenticated; the mDNS service-name hash is a
+ * certificate's SPKI, captured by the fork at the handshake the connection
+ * actually authenticated. It is deposited at the FIRST successful connect and
+ * every later connect is held to it: adbd presents different certificates to
+ * the pairing and the connect service (observed on device), so pairing cannot
+ * be the anchor and returns no pin. The mDNS service-name hash is a
  * pre-connect guard (never connect to an unnameable advertisement) and nothing
  * more. A legacy 8-hex pin can never equal the 64-hex digest, so the first
  * connect under this rule fails closed as PeerChanged: recovery is an explicit
@@ -34,18 +37,19 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
     // volatile: cancel() disconnects from any thread while the executor sets it
     @Volatile private var lastPeerId: String? = null
 
-    override fun pair(port: Int, pairingCode: String): String {
+    override fun pair(port: Int, pairingCode: String): String? {
         // the pairing service advertises only while the phone's pairing dialog
         // is open, which is exactly when pairing is possible at all
         requireNameableAdvertisement(discoverer.resolveFirst(AdbMdnsNames.PAIRING_SERVICE_TYPE))
         val (ok, detail) = manager.pairAuto(port, pairingCode)
         if (!ok) throw IllegalStateException("pair failed: ${detail.take(120)}")
-        // the pin anchor is the certificate the SPAKE2-authenticated pairing
-        // handshake delivered: without it the pairing cannot be pinned
-        val certPin = AdbPeerPins.spkiSha256(manager.getLastPeerTlsCertificate())
-            ?: throw IllegalStateException("pair succeeded but the peer certificate was unavailable")
-        lastPeerId = certPin
-        return certPin
+        // no pin from pairing: adbd presents DIFFERENT certificates to the
+        // pairing and the connect service (device 22/11: pairing SPKI
+        // f4bcd316..., connect SPKI 971252ca...; pinning the pairing one made
+        // every connect fail as PeerChanged), so the pin is the connect
+        // certificate the FIRST connect authenticates (same-device host check
+        // in front of it), and every later connect is held to it
+        return null
     }
 
     override fun connectAuto(): Boolean {
