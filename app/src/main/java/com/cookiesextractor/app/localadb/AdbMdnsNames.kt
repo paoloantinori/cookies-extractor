@@ -37,6 +37,8 @@ sealed interface AdbMdnsNameRejection {
 
 object AdbMdnsNames {
     const val CONNECT_SERVICE_TYPE = "_adb-tls-connect._tcp"
+    /** Advertised only while the system pairing dialog is open. */
+    const val PAIRING_SERVICE_TYPE = "_adb-tls-pairing._tcp"
 
     private const val PREFIX = "adb-"
     private const val HASH_LENGTH = 8

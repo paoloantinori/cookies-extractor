@@ -76,6 +76,14 @@ class LocalAdbIdentity(val privateKeyPkcs8: ByteArray, val certificatePem: Strin
  *  engine reports it as [LocalAdbFailure.Storage], never as a failed pairing. */
 class IdentityStorageException(cause: Throwable) : Exception(cause)
 
+/** The pairing service refused the code (the SPAKE2 exchange failed on it):
+ *  the user can try again with a fresh code. */
+class PairingCodeRejectedException : Exception("pairing code rejected")
+
+/** The pairing port did not answer: the system dialog is closed or expired,
+ *  or wireless debugging is off. The user can try again once it is open. */
+class PairingUnreachableException(detail: String) : Exception(detail)
+
 /** Result of loading the stored identity: absent and corrupt are distinct outcomes. */
 sealed interface IdentityLoadResult {
     data class Present(val identity: LocalAdbIdentity) : IdentityLoadResult
@@ -103,6 +111,12 @@ interface LocalAdbTransport {
      * Throws on transport error, false is not an option. */
     @Throws(Exception::class)
     fun pair(port: Int, pairingCode: String)
+
+    /** Port of the pairing service the phone's adbd is advertising right now,
+     *  or null when none answers within the transport's bound. The service
+     *  exists only while the system pairing dialog is open, so this is asked
+     *  when the user has just typed its code. */
+    fun pairingPort(): Int?
 
     /** Connects via mDNS auto-discovery of the same device's adbd; true when
      * established, false when no adbd answered (a port-specific loopback mode

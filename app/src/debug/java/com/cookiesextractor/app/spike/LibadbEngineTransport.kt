@@ -8,6 +8,8 @@ import com.cookiesextractor.app.localadb.IdentityLoadResult
 import com.cookiesextractor.app.localadb.LocalAdbIdentity
 import com.cookiesextractor.app.localadb.LocalAdbIdentityStore
 import com.cookiesextractor.app.localadb.LocalAdbTransport
+import com.cookiesextractor.app.localadb.PairingCodeRejectedException
+import com.cookiesextractor.app.localadb.PairingUnreachableException
 
 /**
  * COK-48.2 debug adapter: binds the engine's transport and identity-store
@@ -44,7 +46,23 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
         // pairing advertisement) and a closed dialog already surfaces fast
         // through pairAuto's refused dials
         val (ok, detail) = manager.pairAuto(port, pairingCode)
-        if (!ok) throw IllegalStateException("pair failed: ${detail.take(120)}")
+        if (!ok) throw pairingFailure(detail)
+    }
+
+    override fun pairingPort(): Int? =
+        // the advertisement exists only while the system dialog is open
+        runCatching { discoverer.resolveFirst(AdbMdnsNames.PAIRING_SERVICE_TYPE).port }.getOrNull()
+
+    /** The fork reports a refused code as a bare IOException from the SPAKE2
+     *  exchange and a closed dialog as a refused connection: the per-host
+     *  failure list is the only place the cause survives, so classify it here
+     *  into the typed failures the pairing flow shows the user. */
+    private fun pairingFailure(detail: String): Exception = when {
+        detail.contains("Exchanging message wasn't successful") || detail.contains("Could not exchange peer info") ->
+            PairingCodeRejectedException()
+        detail.contains("ConnectException") || detail.contains("timed out") ->
+            PairingUnreachableException("no pairing service answered")
+        else -> IllegalStateException("pair failed: ${detail.take(120)}")
     }
 
     override fun connectAuto(): Boolean {

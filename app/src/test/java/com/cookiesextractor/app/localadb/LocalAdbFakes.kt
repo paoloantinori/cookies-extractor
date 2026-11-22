@@ -9,6 +9,7 @@ import java.util.concurrent.Executor
 open class FakeTransport : LocalAdbTransport {
     var pairThrows = false
     var pairCalls = 0
+    var advertisedPairingPort: Int? = null
     var connectAutoResult = false
     var connectAutoThrows = false
     var peerIdAfterConnect: String? = null
@@ -18,6 +19,8 @@ open class FakeTransport : LocalAdbTransport {
         pairCalls++
         if (pairThrows) throw RuntimeException("pair exploded")
     }
+
+    override fun pairingPort(): Int? = advertisedPairingPort
 
     override fun connectAuto(): Boolean {
         if (connectAutoThrows) throw RuntimeException("connect exploded")
