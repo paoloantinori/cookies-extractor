@@ -44,6 +44,8 @@ class BrowserTransportProviderTest {
         )
         assertEquals(BrowserMessageKey.NO_IDENTITY, BrowserMessages.localAdb(LocalAdbFailure.NoIdentity))
         assertEquals(BrowserMessageKey.CORRUPT_IDENTITY, BrowserMessages.localAdb(LocalAdbFailure.CorruptIdentity))
+        assertEquals(BrowserMessageKey.PAIRING_CODE_REJECTED, BrowserMessages.localAdb(LocalAdbFailure.PairingCodeRejected))
+        assertEquals(BrowserMessageKey.PAIRING_UNREACHABLE, BrowserMessages.localAdb(LocalAdbFailure.PairingUnreachable))
         assertEquals(
             BrowserMessageKey.PEER_CHANGED,
             BrowserMessages.localAdb(LocalAdbFailure.PeerChanged("a", "b")),

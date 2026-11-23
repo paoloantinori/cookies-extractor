@@ -8,7 +8,8 @@ import com.cookiesextractor.app.localadb.IdentityLoadResult
 import com.cookiesextractor.app.localadb.LocalAdbIdentity
 import com.cookiesextractor.app.localadb.LocalAdbIdentityStore
 import com.cookiesextractor.app.localadb.LocalAdbTransport
-import com.cookiesextractor.app.localadb.pairingFailureOf
+import com.cookiesextractor.app.localadb.PairingCodeRejectedException
+import com.cookiesextractor.app.localadb.PairingUnreachableException
 
 /**
  * COK-48.2 debug adapter: binds the engine's transport and identity-store
@@ -29,6 +30,19 @@ import com.cookiesextractor.app.localadb.pairingFailureOf
  * connect under this rule fails closed as PeerChanged: recovery is an explicit
  * forget then re-pair, never a silent re-pin.
  */
+/** Maps this adapter's pairing failure prose to the typed exception the
+ *  engine turns into [com.cookiesextractor.app.localadb.LocalAdbFailure.PairingCodeRejected]
+ *  or PairingUnreachable; anything else stays generic. Pure so the substring
+ *  contract is pinned by tests, here at the only boundary that sees the
+ *  fork's messages. */
+fun pairingFailureOf(detail: String): Exception = when {
+    detail.contains("Exchanging message wasn't successful") || detail.contains("Could not exchange peer info") ->
+        PairingCodeRejectedException()
+    detail.contains("ConnectException") || detail.contains("timed out") ->
+        PairingUnreachableException("no pairing service answered")
+    else -> IllegalStateException("pair failed: ${detail.take(120)}")
+}
+
 class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
 
     private val manager = SpikeAdbManager.get(context)

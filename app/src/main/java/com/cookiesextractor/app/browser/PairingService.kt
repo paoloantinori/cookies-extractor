@@ -50,6 +50,10 @@ class PairingService : Service() {
     private var lastNotice: PairingNotice = PairingNotice.Prompt
     private var promoted = false
 
+    /** A reply that arrived while the flow was still being built; used the
+     *  moment the flow exists, never stored anywhere else. */
+    private var pendingCode: String? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -68,12 +72,13 @@ class PairingService : Service() {
             ACTION_START -> startFlow()
             ACTION_REPLY -> {
                 val code = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_CODE)?.toString()
-                if (flow == null) {
+                if (flow == null && code != null) {
                     // recreated without its flow: prompt again and keep the
-                    // code the user just typed instead of dropping it
-                    startFlow()
+                    // code the user just typed for the flow being built
+                    pendingCode = code
                 }
-                if (code != null) flow?.codeEntered(code)
+                startFlow()
+                if (code != null && pendingCode == null) flow?.codeEntered(code)
             }
             // a stale shade notification can deliver Stop as the first command
             // after the process died: nothing to stop, end the service
@@ -91,20 +96,33 @@ class PairingService : Service() {
 
     private fun startFlow() {
         if (flow != null) {
-            // a second tap on Pair while a pairing waits: bring its prompt back
-            showNotice(PairingNotice.Prompt)
+            // a second tap on Pair while a pairing waits: bring back the
+            // CURRENT guidance, not the generic prompt over a specific one
+            showNotice(lastNotice)
             return
         }
-        // the service can run in a process no activity has visited yet (a reply
-        // after the system recreated it): make sure the adapter is installed
-        BrowserTransportProvider.ensureInstalled(this)
-        val factory = BrowserTransportProvider.factory
-        if (factory == null) {
-            // no transport in this build: the screen's own typed state
-            showNotice(PairingNotice.Failed(getString(R.string.browser_state_unsupported)))
-            finish()
-            return
+        // promote with the prompt right away: the adapter build below can
+        // generate an RSA keypair (the first run in a recreated process) and
+        // must neither sit between startForegroundService and the promotion
+        // nor block the main thread
+        showNotice(PairingNotice.Prompt)
+        executor.execute {
+            // the service can run in a process no activity has visited yet
+            BrowserTransportProvider.ensureInstalled(this)
+            val factory = BrowserTransportProvider.factory
+            handler.post {
+                if (factory == null) {
+                    // no transport in this build: the screen's own typed state
+                    showNotice(PairingNotice.Failed(getString(R.string.browser_state_unsupported)))
+                    finish()
+                    return@post
+                }
+                beginPairing(factory)
+            }
         }
+    }
+
+    private fun beginPairing(factory: BrowserTransportProvider.Factory) {
         val transport = factory.transport()
         val engine = LocalAdbConnector(
             transport = transport,
@@ -135,6 +153,9 @@ class PairingService : Service() {
             show = ::showNotice,
             finish = { finish() },
         ).also { it.start() }
+        // the code typed while the flow was being built, if any
+        pendingCode?.let { typed -> flow?.codeEntered(typed) }
+        pendingCode = null
         handler.postDelayed({ flow?.timedOut() }, TIMEOUT_MS)
     }
 
@@ -212,6 +233,9 @@ class PairingService : Service() {
         // a machine that already finished
         flow = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        // a reply can start a second round on this still-live instance: it must
+        // promote again to keep the foreground protection
+        promoted = false
         if (outcome is Terminal) {
             val (title, text) = noticeTexts(outcome)
             NotificationManagerCompat.from(this).notify(
@@ -296,10 +320,11 @@ class PairingService : Service() {
 
         @Volatile private var lastOutcome: String? = null
 
-        /** Test hook (debug driver only): gives [code] to the running flow. */
+        /** Test hook (debug driver only): gives [code] to the running flow,
+         *  on the service's main thread like every flow call. */
         fun injectCode(code: String): Boolean {
-            val running = current?.flow ?: return false
-            running.codeEntered(code)
+            val service = current ?: return false
+            service.handler.post { service.flow?.codeEntered(code) }
             return true
         }
     }

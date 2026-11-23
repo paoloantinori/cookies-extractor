@@ -29,6 +29,8 @@ enum class BrowserMessageKey {
     NAVIGATION_FAILED,
     LANDING_NOT_HTTP,
     READ_REFUSED,
+    PAIRING_CODE_REJECTED,
+    PAIRING_UNREACHABLE,
 }
 
 object BrowserMessages {
@@ -42,8 +44,8 @@ object BrowserMessages {
         is LocalAdbFailure.NotEstablished -> BrowserMessageKey.NOT_ESTABLISHED
         is LocalAdbFailure.PeerUnidentifiable -> BrowserMessageKey.PEER_UNIDENTIFIABLE
         is LocalAdbFailure.Storage -> BrowserMessageKey.STORAGE
-        LocalAdbFailure.PairingCodeRejected -> BrowserMessageKey.INVALID_PAIRING_CODE
-        LocalAdbFailure.PairingUnreachable -> BrowserMessageKey.NOT_ESTABLISHED
+        LocalAdbFailure.PairingCodeRejected -> BrowserMessageKey.PAIRING_CODE_REJECTED
+        LocalAdbFailure.PairingUnreachable -> BrowserMessageKey.PAIRING_UNREACHABLE
         is LocalAdbFailure.Transport -> BrowserMessageKey.TRANSPORT
     }
 

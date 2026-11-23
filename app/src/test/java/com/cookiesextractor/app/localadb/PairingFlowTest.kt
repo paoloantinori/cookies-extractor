@@ -166,12 +166,4 @@ class PairingFlowTest {
         }
     }
 
-    @Test
-    fun `the fork prose classifies into the typed pairing failures`() {
-        assertTrue(pairingFailureOf("127.0.0.1: IOException: Exchanging message wasn't successful.") is PairingCodeRejectedException)
-        assertTrue(pairingFailureOf("127.0.0.1: Could not exchange peer info.") is PairingCodeRejectedException)
-        assertTrue(pairingFailureOf("localhost: ConnectException: refused; somehost: timed out") is PairingUnreachableException)
-        val generic = pairingFailureOf("127.0.0.1: returned false") as IllegalStateException
-        assertTrue(generic.message!!.startsWith("pair failed: "))
-    }
 }

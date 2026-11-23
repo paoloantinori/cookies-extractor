@@ -140,6 +140,8 @@
     <string name="browser_msg_peer_changed">This is not the pinned device. Pair again to pin the device in front of you, or forget the credentials.</string>
     <string name="browser_msg_not_established">No answer: check that Wireless debugging is on, then try again.</string>
     <string name="browser_msg_peer_unidentifiable">The peer did not identify itself: connection refused.</string>
+    <string name="browser_msg_pairing_code_rejected">That code was rejected: generate a new code in the wireless debugging dialog, then try again.</string>
+    <string name="browser_msg_pairing_unreachable">The pairing service did not answer: open the pairing code dialog in Settings, then try again.</string>
     <string name="browser_msg_storage">Saving locally failed.</string>
     <string name="browser_msg_transport_fmt">Connection error (%1$s).</string>
     <string name="browser_msg_channel_lost">The Chrome connection was lost: tap Refresh and select the tab again.</string>

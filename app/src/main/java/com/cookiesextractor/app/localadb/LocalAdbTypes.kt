@@ -97,18 +97,6 @@ class PairingUnreachableException(detail: String) : Exception(detail)
 fun isValidPairingCode(code: String): Boolean =
     code.length == 6 && code.all { it in '0'..'9' }
 
-/** Maps the libadb adapter's pairing failure prose to the typed exception the
- *  engine turns into [LocalAdbFailure.PairingCodeRejected] or
- *  [LocalAdbFailure.PairingUnreachable]; anything else stays generic. Pure so
- *  the substring contract is pinned by tests, at the only boundary that sees
- *  the fork's messages. */
-fun pairingFailureOf(detail: String): Exception = when {
-    detail.contains("Exchanging message wasn't successful") || detail.contains("Could not exchange peer info") ->
-        PairingCodeRejectedException()
-    detail.contains("ConnectException") || detail.contains("timed out") ->
-        PairingUnreachableException("no pairing service answered")
-    else -> IllegalStateException("pair failed: ${detail.take(120)}")
-}
 
 /** Result of loading the stored identity: absent and corrupt are distinct outcomes. */
 sealed interface IdentityLoadResult {

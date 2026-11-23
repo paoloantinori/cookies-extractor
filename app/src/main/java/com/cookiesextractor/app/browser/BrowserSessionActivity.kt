@@ -164,7 +164,7 @@ class BrowserSessionActivity : AppCompatActivity() {
     private fun fallBackToManualPairing() {
         // without notifications the code has no way back into the app
         enterManualPairing()
-        messageView.text = getString(R.string.pairing_notifications_off)
+        showInline(getString(R.string.pairing_notifications_off))
     }
 
     private fun showPairingChooser() {
@@ -187,14 +187,14 @@ class BrowserSessionActivity : AppCompatActivity() {
 
     private fun startPairingByNotification() {
         PairingService.start(this)
-        messageView.text = getString(R.string.pairing_started)
+        showInline(getString(R.string.pairing_started))
         // opened from the foreground, before Settings covers this screen; the
         // wireless debugging entry lives inside Developer options and has no
         // public shortcut of its own
         try {
             startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
         } catch (e: ActivityNotFoundException) {
-            messageView.text = getString(R.string.pairing_dev_options_missing)
+            showInline(getString(R.string.pairing_dev_options_missing))
         }
     }
 
@@ -370,6 +370,8 @@ class BrowserSessionActivity : AppCompatActivity() {
         BrowserMessageKey.NAVIGATION_FAILED -> R.string.browser_msg_navigation_failed
         BrowserMessageKey.LANDING_NOT_HTTP -> R.string.browser_msg_landing_not_http
         BrowserMessageKey.READ_REFUSED -> R.string.browser_msg_read_refused
+        BrowserMessageKey.PAIRING_CODE_REJECTED -> R.string.browser_msg_pairing_code_rejected
+        BrowserMessageKey.PAIRING_UNREACHABLE -> R.string.browser_msg_pairing_unreachable
     }
 
     /** The one guarded-execution core both the buttons and the COK-50 test
