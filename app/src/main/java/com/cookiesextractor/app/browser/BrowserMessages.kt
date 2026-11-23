@@ -42,6 +42,8 @@ object BrowserMessages {
         is LocalAdbFailure.NotEstablished -> BrowserMessageKey.NOT_ESTABLISHED
         is LocalAdbFailure.PeerUnidentifiable -> BrowserMessageKey.PEER_UNIDENTIFIABLE
         is LocalAdbFailure.Storage -> BrowserMessageKey.STORAGE
+        LocalAdbFailure.PairingCodeRejected -> BrowserMessageKey.INVALID_PAIRING_CODE
+        LocalAdbFailure.PairingUnreachable -> BrowserMessageKey.NOT_ESTABLISHED
         is LocalAdbFailure.Transport -> BrowserMessageKey.TRANSPORT
     }
 

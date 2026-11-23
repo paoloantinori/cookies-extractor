@@ -11,27 +11,24 @@ import org.junit.Test
 class PairingFlowTest {
 
     private class Harness {
-        val notices = mutableListOf<Pair<PairingNotice, Boolean>>()
+        val notices = mutableListOf<PairingNotice>()
         val lookups = mutableListOf<Unit>()
         val pairs = mutableListOf<Pair<Int, String>>()
-        val finishes = mutableListOf<Boolean>()
+        val finishes = mutableListOf<Unit>()
         val flow = PairingFlow(
             lookupPort = { lookups.add(Unit) },
             pair = { port, code -> pairs.add(port to code) },
-            show = { notice, retryable -> notices.add(notice to retryable) },
-            finish = { finishes.add(it) },
+            show = { notice -> notices.add(notice) },
+            finish = { finishes.add(Unit) },
         )
-        fun lastNotice() = notices.last().first
-        fun lastRetryable() = notices.last().second
+        fun lastNotice() = notices.last()
     }
-
-    private fun transport(kind: String) = LocalAdbFailure.Transport(kind, "detail")
 
     @Test
     fun `start asks for the code with the reply available`() {
         val h = Harness()
         h.flow.start()
-        assertEquals(listOf(PairingNotice.Prompt to true), h.notices)
+        assertEquals(listOf<PairingNotice>(PairingNotice.Prompt), h.notices)
     }
 
     @Test
@@ -50,9 +47,9 @@ class PairingFlowTest {
         h.flow.start()
         h.flow.codeEntered("12345")
         h.flow.codeEntered("12345a")
-        assertEquals(listOf(PairingNotice.InvalidCode, PairingNotice.InvalidCode), h.notices.drop(1).map { it.first })
+        assertEquals(listOf(PairingNotice.InvalidCode, PairingNotice.InvalidCode), h.notices.drop(1))
         assertTrue(h.lookups.isEmpty())
-        assertTrue(h.lastRetryable())
+        assertTrue(h.lastNotice() !is PairingNotice.Terminal)
     }
 
     @Test
@@ -62,7 +59,7 @@ class PairingFlowTest {
         h.flow.codeEntered("123456")
         h.flow.portNotFound()
         assertEquals(PairingNotice.ServiceNotFound, h.lastNotice())
-        assertTrue(h.lastRetryable())
+        assertTrue(h.lastNotice() !is PairingNotice.Terminal)
         assertTrue(h.pairs.isEmpty())
         // the next attempt goes through whole
         h.flow.codeEntered("654321")
@@ -76,9 +73,9 @@ class PairingFlowTest {
         h.flow.start()
         h.flow.codeEntered("111111")
         h.flow.portFound(1)
-        h.flow.pairFailed(transport("PairingCodeRejectedException"))
+        h.flow.pairFailed(LocalAdbFailure.PairingCodeRejected)
         assertEquals(PairingNotice.WrongCode, h.lastNotice())
-        assertTrue(h.lastRetryable())
+        assertTrue(h.lastNotice() !is PairingNotice.Terminal)
         assertTrue(h.finishes.isEmpty())
     }
 
@@ -88,9 +85,9 @@ class PairingFlowTest {
         h.flow.start()
         h.flow.codeEntered("111111")
         h.flow.portFound(1)
-        h.flow.pairFailed(transport("PairingUnreachableException"))
+        h.flow.pairFailed(LocalAdbFailure.PairingUnreachable)
         assertEquals(PairingNotice.Unreachable, h.lastNotice())
-        assertTrue(h.lastRetryable())
+        assertTrue(h.lastNotice() !is PairingNotice.Terminal)
     }
 
     @Test
@@ -101,8 +98,8 @@ class PairingFlowTest {
         h.flow.portFound(1)
         h.flow.pairFailed(LocalAdbFailure.Storage)
         assertEquals(PairingNotice.Storage, h.lastNotice())
-        assertEquals(false, h.lastRetryable())
-        assertEquals(listOf(false), h.finishes)
+        assertTrue(h.lastNotice() is PairingNotice.Terminal)
+        assertEquals(1, h.finishes.size)
     }
 
     @Test
@@ -111,9 +108,9 @@ class PairingFlowTest {
         h.flow.start()
         h.flow.codeEntered("111111")
         h.flow.portFound(1)
-        h.flow.pairFailed(transport("IllegalStateException"))
+        h.flow.pairFailed(LocalAdbFailure.Transport("IllegalStateException", "detail"))
         assertEquals(PairingNotice.Failed("IllegalStateException: detail"), h.lastNotice())
-        assertEquals(listOf(false), h.finishes)
+        assertEquals(1, h.finishes.size)
     }
 
     @Test
@@ -124,7 +121,7 @@ class PairingFlowTest {
         h.flow.portFound(1)
         h.flow.paired()
         assertEquals(PairingNotice.Paired, h.lastNotice())
-        assertEquals(listOf(true), h.finishes)
+        assertEquals(1, h.finishes.size)
     }
 
     @Test
@@ -133,8 +130,8 @@ class PairingFlowTest {
         h.flow.start()
         h.flow.codeEntered("111111")
         h.flow.stop()
-        assertEquals(listOf(PairingNotice.Prompt to true), h.notices)
-        assertEquals(listOf(false), h.finishes)
+        assertEquals(listOf<PairingNotice>(PairingNotice.Prompt), h.notices)
+        assertEquals(1, h.finishes.size)
         // late answers from the abandoned attempt are ignored
         h.flow.portFound(1)
         assertTrue(h.pairs.isEmpty())
@@ -146,11 +143,11 @@ class PairingFlowTest {
         h.flow.start()
         h.flow.timedOut()
         assertEquals(PairingNotice.TimedOut, h.lastNotice())
-        assertEquals(listOf(false), h.finishes)
+        assertEquals(1, h.finishes.size)
         h.flow.codeEntered("111111")
         h.flow.paired()
         assertTrue(h.lookups.isEmpty())
-        assertEquals(listOf(false), h.finishes)
+        assertEquals(1, h.finishes.size)
     }
 
     @Test
@@ -159,5 +156,22 @@ class PairingFlowTest {
         h.flow.start()
         h.flow.start()
         assertEquals(1, h.notices.size)
+    }
+
+    @Test
+    fun `the pairing code predicate accepts exactly six ASCII digits`() {
+        org.junit.Assert.assertTrue(isValidPairingCode("012345"))
+        for (bad in listOf("01234", "0123456", "01234a", " 012345", "012345 ")) {
+            org.junit.Assert.assertFalse(isValidPairingCode(bad))
+        }
+    }
+
+    @Test
+    fun `the fork prose classifies into the typed pairing failures`() {
+        assertTrue(pairingFailureOf("127.0.0.1: IOException: Exchanging message wasn't successful.") is PairingCodeRejectedException)
+        assertTrue(pairingFailureOf("127.0.0.1: Could not exchange peer info.") is PairingCodeRejectedException)
+        assertTrue(pairingFailureOf("localhost: ConnectException: refused; somehost: timed out") is PairingUnreachableException)
+        val generic = pairingFailureOf("127.0.0.1: returned false") as IllegalStateException
+        assertTrue(generic.message!!.startsWith("pair failed: "))
     }
 }

@@ -37,7 +37,7 @@ class LocalAdbConnector(
             reject(LocalAdbState.Failed(LocalAdbFailure.InvalidPort(port)))
             return
         }
-        if (code.length != 6 || code.any { it !in '0'..'9' }) { // ASCII only: adbd codes are 0-9
+        if (!isValidPairingCode(code)) {
             reject(LocalAdbState.Failed(LocalAdbFailure.InvalidPairingArguments(port, code.length)))
             return
         }
@@ -47,6 +47,12 @@ class LocalAdbConnector(
                 transport.pair(port, code)
             } catch (e: InterruptedException) {
                 throw e
+            } catch (e: PairingCodeRejectedException) {
+                publish(myGeneration, LocalAdbState.Failed(LocalAdbFailure.PairingCodeRejected))
+                return@submit
+            } catch (e: PairingUnreachableException) {
+                publish(myGeneration, LocalAdbState.Failed(LocalAdbFailure.PairingUnreachable))
+                return@submit
             } catch (e: IdentityStorageException) {
                 // the device paired this key; only the local write failed
                 publish(myGeneration, LocalAdbState.Failed(LocalAdbFailure.Storage))

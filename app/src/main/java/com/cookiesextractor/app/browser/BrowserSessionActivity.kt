@@ -158,13 +158,13 @@ class BrowserSessionActivity : AppCompatActivity() {
     private val notificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) {
-            showPairingChooser()
-        } else {
-            // without notifications the code has no way back
-            enterManualPairing()
-            messageView.text = getString(R.string.pairing_notifications_off)
-        }
+        if (granted) showPairingChooser() else fallBackToManualPairing()
+    }
+
+    private fun fallBackToManualPairing() {
+        // without notifications the code has no way back into the app
+        enterManualPairing()
+        messageView.text = getString(R.string.pairing_notifications_off)
     }
 
     private fun showPairingChooser() {
@@ -172,8 +172,7 @@ class BrowserSessionActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else {
-                enterManualPairing()
-                messageView.text = getString(R.string.pairing_notifications_off)
+                fallBackToManualPairing()
             }
             return
         }

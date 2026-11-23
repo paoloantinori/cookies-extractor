@@ -55,9 +55,12 @@ class PairingService : Service() {
     override fun onCreate() {
         super.onCreate()
         current = this
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, getString(R.string.pairing_notif_channel_name), NotificationManager.IMPORTANCE_HIGH),
-        )
+        // NotificationChannel exists only from API 26 (minSdk is 24)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, getString(R.string.pairing_notif_channel_name), NotificationManager.IMPORTANCE_HIGH),
+            )
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -72,7 +75,9 @@ class PairingService : Service() {
                 }
                 if (code != null) flow?.codeEntered(code)
             }
-            ACTION_STOP -> flow?.stop()
+            // a stale shade notification can deliver Stop as the first command
+            // after the process died: nothing to stop, end the service
+            ACTION_STOP -> if (flow == null) stopSelf() else flow?.stop()
         }
         return START_NOT_STICKY
     }
@@ -87,7 +92,7 @@ class PairingService : Service() {
     private fun startFlow() {
         if (flow != null) {
             // a second tap on Pair while a pairing waits: bring its prompt back
-            showNotice(PairingNotice.Prompt, retryable = true)
+            showNotice(PairingNotice.Prompt)
             return
         }
         // the service can run in a process no activity has visited yet (a reply
@@ -96,7 +101,7 @@ class PairingService : Service() {
         val factory = BrowserTransportProvider.factory
         if (factory == null) {
             // no transport in this build: the screen's own typed state
-            showNotice(PairingNotice.Failed(getString(R.string.browser_state_unsupported)), retryable = false)
+            showNotice(PairingNotice.Failed(getString(R.string.browser_state_unsupported)))
             finish()
             return
         }
@@ -133,40 +138,47 @@ class PairingService : Service() {
         handler.postDelayed({ flow?.timedOut() }, TIMEOUT_MS)
     }
 
-    private fun showNotice(notice: PairingNotice, retryable: Boolean) {
+    /** The one notice-to-text mapping; every post goes through it. */
+    private fun noticeTexts(notice: PairingNotice): Pair<String, String> = when (notice) {
+        PairingNotice.Prompt ->
+            getString(R.string.pairing_notif_title_prompt) to getString(R.string.pairing_notif_text_prompt)
+        PairingNotice.InvalidCode ->
+            getString(R.string.pairing_notif_title_prompt) to getString(R.string.browser_msg_invalid_pairing_code)
+        PairingNotice.ServiceNotFound ->
+            getString(R.string.pairing_notif_title_prompt) to getString(R.string.pairing_notif_service_not_found)
+        PairingNotice.WrongCode ->
+            getString(R.string.pairing_notif_title_prompt) to getString(R.string.pairing_notif_wrong_code)
+        PairingNotice.Unreachable ->
+            getString(R.string.pairing_notif_title_prompt) to getString(R.string.pairing_notif_unreachable)
+        PairingNotice.Storage ->
+            getString(R.string.pairing_notif_title_failed) to getString(R.string.browser_msg_storage)
+        is PairingNotice.Failed ->
+            getString(R.string.pairing_notif_title_failed) to getString(R.string.browser_msg_transport_fmt, notice.detail)
+        PairingNotice.Paired ->
+            getString(R.string.pairing_notif_title_paired) to getString(R.string.pairing_notif_text_paired)
+        PairingNotice.TimedOut ->
+            getString(R.string.pairing_notif_title_failed) to getString(R.string.pairing_notif_timed_out)
+        // exhaustiveness for the terminal family; its leaves are handled above
+        is Terminal -> getString(R.string.pairing_notif_title_failed) to getString(R.string.browser_msg_transport_fmt, "")
+    }
+
+    private fun showNotice(notice: PairingNotice) {
         lastNotice = notice
-        val (title, text) = when (notice) {
-            PairingNotice.Prompt ->
-                getString(R.string.pairing_notif_title_prompt) to getString(R.string.pairing_notif_text_prompt)
-            PairingNotice.InvalidCode ->
-                getString(R.string.pairing_notif_title_prompt) to getString(R.string.browser_msg_invalid_pairing_code)
-            PairingNotice.ServiceNotFound ->
-                getString(R.string.pairing_notif_title_prompt) to getString(R.string.pairing_notif_service_not_found)
-            PairingNotice.WrongCode ->
-                getString(R.string.pairing_notif_title_prompt) to getString(R.string.pairing_notif_wrong_code)
-            PairingNotice.Unreachable ->
-                getString(R.string.pairing_notif_title_prompt) to getString(R.string.pairing_notif_unreachable)
-            PairingNotice.Storage ->
-                getString(R.string.pairing_notif_title_failed) to getString(R.string.browser_msg_storage)
-            is PairingNotice.Failed ->
-                getString(R.string.pairing_notif_title_failed) to getString(R.string.browser_msg_transport_fmt, notice.detail)
-            PairingNotice.Paired ->
-                getString(R.string.pairing_notif_title_paired) to getString(R.string.pairing_notif_text_paired)
-            PairingNotice.TimedOut ->
-                getString(R.string.pairing_notif_title_failed) to getString(R.string.pairing_notif_timed_out)
-            // exhaustiveness for the terminal family; its leaves are handled above
-            is Terminal -> getString(R.string.pairing_notif_title_failed) to outcomeText(notice)
-        }
-        val builder = notification(title, text)
+        val retryable = notice !is Terminal
+        val (title, text) = noticeTexts(notice)
+        val built = notification(title, text)
             .setOngoing(retryable)
-            .setOnlyAlertOnce(notice !is Terminal)
-        if (retryable) {
-            builder.addAction(replyAction())
-            builder.addAction(stopAction())
-        }
-        // the first post promotes the service; later ones update its notification
-        val built = builder.build()
+            .setOnlyAlertOnce(true)
+            .also {
+                if (retryable) {
+                    it.addAction(replyAction())
+                    it.addAction(stopAction())
+                }
+            }
+            .build()
         if (!promoted) {
+            // the first post promotes the service: a start-foreground-service
+            // call must promote within seconds or the system kills the app
             promoted = true
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -175,12 +187,16 @@ class PairingService : Service() {
                     startForeground(NOTIFICATION_ID, built)
                 }
             } catch (e: Exception) {
-                // the system refused the promotion (background start limits):
-                // the notification alone still carries the reply, the pairing
-                // just loses the foreground-service protection
-                NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, built)
+                // the promotion was refused: the obligation from
+                // startForegroundService still stands, so stop now instead of
+                // waiting for the system to kill the service; the notification
+                // keeps the outcome visible
+                NotificationManagerCompat.from(this).notify(RESULT_ID, built)
+                stopSelf()
             }
-        } else {
+        } else if (retryable) {
+            // silent updates while the pairing waits; terminal outcomes are
+            // posted exactly once by finish(), under their own id
             NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, built)
         }
     }
@@ -192,11 +208,16 @@ class PairingService : Service() {
         handler.removeCallbacksAndMessages(null)
         val outcome = lastNotice
         lastOutcome = outcome.javaClass.simpleName
+        // a late reply or a second tap must start a fresh pairing, never ride
+        // a machine that already finished
+        flow = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         if (outcome is Terminal) {
-            NotificationManagerCompat.from(this).notify(RESULT_ID, notification(outcomeTitle(outcome), outcomeText(outcome))
-                .setAutoCancel(true)
-                .build())
+            val (title, text) = noticeTexts(outcome)
+            NotificationManagerCompat.from(this).notify(
+                RESULT_ID,
+                notification(title, text).setAutoCancel(true).build(),
+            )
         }
         stopSelf()
     }
@@ -208,18 +229,6 @@ class PairingService : Service() {
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(openScreen())
-
-    private fun outcomeTitle(notice: Terminal): String = getString(
-        if (notice is PairingNotice.Paired) R.string.pairing_notif_title_paired else R.string.pairing_notif_title_failed,
-    )
-
-    private fun outcomeText(notice: Terminal): String = when (notice) {
-        is PairingNotice.Paired -> getString(R.string.pairing_notif_text_paired)
-        is PairingNotice.Storage -> getString(R.string.browser_msg_storage)
-        is PairingNotice.TimedOut -> getString(R.string.pairing_notif_timed_out)
-        is PairingNotice.Failed -> getString(R.string.browser_msg_transport_fmt, notice.detail)
-        else -> getString(R.string.pairing_notif_title_failed)
-    }
 
     private fun replyAction(): NotificationCompat.Action {
         // mutable on purpose: the system attaches the typed text to this

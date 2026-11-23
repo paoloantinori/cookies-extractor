@@ -8,20 +8,22 @@ package com.cookiesextractor.app.localadb
  * notification with an inline reply, and this flow tells the shell what to do
  * at each step (look the pairing port up, pair, show a notice, finish).
  *
+ * The shell derives everything from the notice alone: the retryable ones are
+ * exactly the non-[PairingNotice.Terminal] leaves, and finish needs no success
+ * flag because the last notice already says how it ended.
+ *
  * The code lives in a field only between the reply and the pair call: it is
  * never written anywhere and is dropped as soon as the pairing starts.
  */
 class PairingFlow(
     private val lookupPort: () -> Unit,
     private val pair: (port: Int, code: String) -> Unit,
-    private val show: (notice: PairingNotice, retryable: Boolean) -> Unit,
-    private val finish: (success: Boolean) -> Unit,
+    private val show: (PairingNotice) -> Unit,
+    private val finish: () -> Unit,
 ) {
 
-    /** What the notification has to say. The retryable ones keep the reply
-     *  action; the others end the flow. */
+    /** What the notification has to say; [Terminal] ends the pairing. */
     sealed interface PairingNotice {
-        /** Ends the pairing: the shell shows it one last time after stopping. */
         interface Terminal : PairingNotice
 
         /** Waiting for the code typed into the notification. */
@@ -55,15 +57,14 @@ class PairingFlow(
     fun start() {
         if (stage != Stage.Idle) return
         stage = Stage.WaitingForCode
-        show(PairingNotice.Prompt, true)
+        show(PairingNotice.Prompt)
     }
 
     fun codeEntered(text: String) {
         if (stage != Stage.WaitingForCode) return
         val cleaned = text.trim()
-        // ASCII only, exactly as the engine validates: adbd codes are 0-9
-        if (cleaned.length != 6 || cleaned.any { it !in '0'..'9' }) {
-            show(PairingNotice.InvalidCode, true)
+        if (!isValidPairingCode(cleaned)) {
+            show(PairingNotice.InvalidCode)
             return
         }
         code = cleaned
@@ -83,23 +84,23 @@ class PairingFlow(
         if (stage != Stage.ResolvingPort) return
         code = null
         stage = Stage.WaitingForCode
-        show(PairingNotice.ServiceNotFound, true)
+        show(PairingNotice.ServiceNotFound)
     }
 
     fun paired() {
         if (stage != Stage.Pairing) return
         stage = Stage.Done
-        show(PairingNotice.Paired, false)
-        finish(true)
+        show(PairingNotice.Paired)
+        finish()
     }
 
     fun pairFailed(failure: LocalAdbFailure) {
         if (stage != Stage.Pairing) return
-        when {
-            failure is LocalAdbFailure.Transport && failure.kind == "PairingCodeRejectedException" -> retry(PairingNotice.WrongCode)
-            failure is LocalAdbFailure.Transport && failure.kind == "PairingUnreachableException" -> retry(PairingNotice.Unreachable)
-            failure is LocalAdbFailure.Storage -> end(PairingNotice.Storage)
-            failure is LocalAdbFailure.Transport -> end(PairingNotice.Failed("${failure.kind}: ${failure.message}"))
+        when (failure) {
+            LocalAdbFailure.PairingCodeRejected -> retry(PairingNotice.WrongCode)
+            LocalAdbFailure.PairingUnreachable -> retry(PairingNotice.Unreachable)
+            is LocalAdbFailure.Transport -> end(PairingNotice.Failed("${failure.kind}: ${failure.message}"))
+            LocalAdbFailure.Storage -> end(PairingNotice.Storage)
             else -> end(PairingNotice.Failed(failure.javaClass.simpleName))
         }
     }
@@ -108,25 +109,25 @@ class PairingFlow(
     fun stop() {
         if (stage == Stage.Done) return
         stage = Stage.Done
-        finish(false)
+        finish()
     }
 
     /** The shell's cap on how long the pairing may wait for the code. */
     fun timedOut() {
         if (stage == Stage.Done) return
         stage = Stage.Done
-        show(PairingNotice.TimedOut, false)
-        finish(false)
+        show(PairingNotice.TimedOut)
+        finish()
     }
 
     private fun retry(notice: PairingNotice) {
         stage = Stage.WaitingForCode
-        show(notice, true)
+        show(notice)
     }
 
-    private fun end(notice: PairingNotice) {
+    private fun end(notice: PairingNotice.Terminal) {
         stage = Stage.Done
-        show(notice, false)
-        finish(false)
+        show(notice)
+        finish()
     }
 }
