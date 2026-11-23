@@ -104,13 +104,14 @@ README.</p>
 <p>The overflow menu entry <strong>Chrome mode</strong> opens a separate screen that reads cookies from the phone's real Chrome after you sign in by hand in Chrome itself. The login is Chrome's, so whatever Chrome supports works there, passkeys included.</p>
 <ol>
   <li>Turn on <strong>Wireless debugging</strong> in the phone's settings, under Developer options.</li>
-  <li>In the Chrome mode screen, pair once with the port and the 6-digit code the wireless debugging dialog shows.</li>
+  <li>Pair once: in the Chrome mode screen tap <strong>Pair</strong>, then <strong>Start</strong>. The app opens Developer options for you. There, open <strong>Wireless debugging</strong>, tap <strong>Pair device with pairing code</strong>, and type that code into this app's notification: you never leave Settings. The app asks once for permission to notify. If your phone can show Settings and this app side by side, <strong>Enter port and code instead</strong> works too.</li>
   <li>Connect, tap <strong>Refresh</strong>, and tap the Chrome tab to extract from. Tabs that cannot be used (a Chrome internal page, a non-http(s) address) are listed with the reason.</li>
   <li>Tap <strong>Open Chrome to sign in</strong>, sign in there, then come back to this screen.</li>
   <li>Opening Chrome puts this screen in the background, which closes the connection by design: tap <strong>Connect</strong> again, <strong>Refresh</strong> the tab list, and tap your tab to select it. (In split-screen the screen stays visible and the session survives.)</li>
   <li>Tick any extra sites for this one extraction; none are ticked by default. Tap <strong>Extract cookies</strong>, then <strong>Share</strong>.</li>
 </ol>
 <p>The read covers the chosen page plus exactly the extra sites you ticked, for that one extraction and nothing else. The cookies come from Chrome's shared profile, so sessions you were already signed into are included. Some reads are refused on purpose: partitioned cookies, and two distinct cookies that collapse onto the same name and domain, cannot be represented in the version-2 share, so the app refuses the extraction instead of shipping an incomplete result.</p>
+<p>If the phone's wireless debugging restarts with a new certificate, the app says this is not the pinned device: pair again the same way, it takes about a minute.</p>
 <p>The share uses your saved template with the Chrome page's address and title. The connection lives only while this screen is open; leaving it closes the connection and discards the result. <strong>Clear session</strong> in the main screen wipes only the app's internal browser and never touches Chrome.</p>
 <p class="note">Full function needs the debug build today. A release build opens the same screen with a notice that the mode is not available in that build.</p>
 </body>
