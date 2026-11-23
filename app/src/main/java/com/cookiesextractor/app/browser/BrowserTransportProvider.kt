@@ -12,9 +12,9 @@ import com.cookiesextractor.app.localadb.LocalAdbTransport
  * release build no installer class exists, [factory] stays null, and the
  * browser screen renders fully with every action disabled (the app stays
  * usable without wireless debugging). Nothing here logs and nothing here is
- * reachable from any intent or network surface: only MainActivity's onCreate
- * calls the installer, and only explicit user actions in
- * BrowserSessionActivity consume the factory.
+ * reachable from any intent or network surface: MainActivity's onCreate and
+ * the pairing service call the installer, and only explicit user actions in
+ * BrowserSessionActivity and PairingService consume the factory.
  */
 object BrowserTransportProvider {
 

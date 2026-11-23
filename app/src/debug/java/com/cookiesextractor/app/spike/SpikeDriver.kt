@@ -6,6 +6,7 @@ import com.cookiesextractor.app.browser.reportUrl
 import com.cookiesextractor.app.browser.ChromeController
 import com.cookiesextractor.app.browser.ChromeControllerException
 import com.cookiesextractor.app.browser.Extractability
+import com.cookiesextractor.app.browser.PairingService
 import com.cookiesextractor.app.cdp.WsFrames
 
 import android.content.Context
@@ -56,6 +57,9 @@ object SpikeDriver {
     const val ACTION_SCREEN = "cookies.spike.SCREEN"
     const val ACTION_NEW_TAB = "cookies.spike.NEW_TAB"
     const val ACTION_DIRECT_SOCKET = "cookies.spike.DIRECT_SOCKET"
+    const val ACTION_PAIR_START = "cookies.spike.PAIR_START"
+    const val ACTION_PAIR_CODE = "cookies.spike.PAIR_CODE"
+    const val ACTION_PAIR_STATE = "cookies.spike.PAIR_STATE"
     const val ACTION_CLOSE_TAB = "cookies.spike.CLOSE_TAB"
     const val EXTRA_PORT = "port"
     const val EXTRA_CODE = "code"
@@ -101,7 +105,7 @@ object SpikeDriver {
         ACTION_TARGETS, ACTION_WS_TEST, ACTION_LOOPBACK_TEST, ACTION_ECHO_TEST, ACTION_REVERSE_TEST,
         ACTION_FIXTURE, ACTION_FIXTURE_PAGE, ACTION_HTTPS, ACTION_COOKIE_SET, ACTION_READ_COOKIES,
         ACTION_CLEANUP, ACTION_DRIVER_RUN, ACTION_PROD_STACK, ACTION_COOKIE_EXPORT, ACTION_DEVICE_COOKIE_SET, ACTION_DEVICE_COOKIE_DELETE,
-        ACTION_NEW_TAB, ACTION_CLOSE_TAB, ACTION_DIRECT_SOCKET,
+        ACTION_NEW_TAB, ACTION_CLOSE_TAB, ACTION_DIRECT_SOCKET, ACTION_PAIR_START, ACTION_PAIR_CODE, ACTION_PAIR_STATE,
     )
 
     /** Engine steps can wait 60s+: the broadcast receiver refuses them (the
@@ -128,6 +132,17 @@ object SpikeDriver {
             ACTION_DISCONNECT -> ops.disconnect()
             ACTION_FORGET -> ops.forget()
             ACTION_DIRECT_SOCKET -> directSocketProbe()
+            // COK-52: the notification pairing route, drivable while Settings
+            // covers the app (the screen SPI answers not-active there)
+            ACTION_PAIR_START -> {
+                PairingService.start(appContext)
+                "pairing: started"
+            }
+            ACTION_PAIR_CODE ->
+                if (code.isEmpty()) "pairCode: need --es code"
+                else if (PairingService.injectCode(code)) "pairCode: accepted"
+                else "pairCode: no running pairing"
+            ACTION_PAIR_STATE -> "pairing: ${PairingService.snapshot()}"
             ACTION_STATUS -> "identity=${ops.manager.hasIdentity()} connected=${runCatching { ops.manager.isConnected }.getOrDefault(false)}"
             ACTION_TARGETS -> {
                 ops.ensureConnected(); ops.listTargets()

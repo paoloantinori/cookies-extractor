@@ -13,8 +13,11 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.cookiesextractor.app.ExtraUrlsRepository
+import android.Manifest
 import android.content.ActivityNotFoundException
+import android.os.Build
 import android.provider.Settings
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationManagerCompat
 import com.cookiesextractor.app.R
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -149,11 +152,29 @@ class BrowserSessionActivity : AppCompatActivity() {
      * is paused) and takes the code from this app's notification; the manual
      * route is the split-screen fallback with the port and code typed here.
      */
-    private fun showPairingChooser() {
-        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+    // the pairing notification needs the runtime permission on 33+; asked
+    // here because this is the first feature of the app that cannot work
+    // without it (the session monitor asks when it is enabled)
+    private val notificationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            showPairingChooser()
+        } else {
             // without notifications the code has no way back
             enterManualPairing()
             messageView.text = getString(R.string.pairing_notifications_off)
+        }
+    }
+
+    private fun showPairingChooser() {
+        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                enterManualPairing()
+                messageView.text = getString(R.string.pairing_notifications_off)
+            }
             return
         }
         MaterialAlertDialogBuilder(this)

@@ -85,6 +85,14 @@ class PairingService : Service() {
     }
 
     private fun startFlow() {
+        if (flow != null) {
+            // a second tap on Pair while a pairing waits: bring its prompt back
+            showNotice(PairingNotice.Prompt, retryable = true)
+            return
+        }
+        // the service can run in a process no activity has visited yet (a reply
+        // after the system recreated it): make sure the adapter is installed
+        BrowserTransportProvider.ensureInstalled(this)
         val factory = BrowserTransportProvider.factory
         if (factory == null) {
             // no transport in this build: the screen's own typed state
@@ -183,6 +191,7 @@ class PairingService : Service() {
     private fun finish() {
         handler.removeCallbacksAndMessages(null)
         val outcome = lastNotice
+        lastOutcome = outcome.javaClass.simpleName
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         if (outcome is Terminal) {
             NotificationManagerCompat.from(this).notify(RESULT_ID, notification(outcomeTitle(outcome), outcomeText(outcome))
@@ -270,6 +279,13 @@ class PairingService : Service() {
                 Intent(context, PairingService::class.java).setAction(ACTION_START),
             )
         }
+
+        /** Test hook (debug driver only): structure only, never the code: the
+         *  running notice, or the last outcome once the service is gone. */
+        fun snapshot(): String =
+            current?.let { "running:${it.lastNotice.javaClass.simpleName}" } ?: "idle:${lastOutcome ?: "none"}"
+
+        @Volatile private var lastOutcome: String? = null
 
         /** Test hook (debug driver only): gives [code] to the running flow. */
         fun injectCode(code: String): Boolean {
