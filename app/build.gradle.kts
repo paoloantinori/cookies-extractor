@@ -65,6 +65,9 @@ android {
             // phone alongside the release-signed app without a signature clash or any
             // data wipe of the real installation.
             applicationIdSuffix = ".spike"
+            // COK-54: a distinct launcher label too, so the two icons are
+            // tellable apart in the launcher (same icon shape otherwise).
+            resValue("string", "app_name", "Cookie Extractor prova")
         }
         release {
             isMinifyEnabled = false
@@ -125,7 +128,7 @@ dependencies {
     // second write; evidence in
     // .audit/chrome-local-adb/research_libadb-localabstract-ws_2026-11-07.md).
     // Dual GPL-3.0-or-later OR Apache-2.0: used under Apache-2.0.
-    debugImplementation("io.github.muntashirakon:libadb:3.5.3")
+    debugImplementation("io.github.muntashirakon:libadb:3.5.4")
     debugImplementation("org.bouncycastle:bcpkix-jdk15to18:1.84")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
