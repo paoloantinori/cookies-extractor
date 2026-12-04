@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- COK-48.5: the experimental Chrome mode screen, matching the approved mockup
-     (/tmp/cookies-extractor/mockup485): warning card, connection card, tabs card,
-     login/extraction card, result card, footnote. One scrollable column of
-     Material cards; no fixed bottom bar (the Condividi button lives in the
-     result card). -->
+<!-- COK-48.5: the experimental Chrome mode screen. Restyled onto the app's own
+     vocabulary (2026-12-04): no custom header band or warm palette; theme colors
+     and textColorSecondary everywhere, warnings reuse the capture-banner amber,
+     filled buttons for workflow actions and borderless for utilities (like Go). -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -19,21 +18,22 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@color/ic_launcher_background"
-            android:padding="14dp"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:paddingTop="14dp"
             android:text="@string/browser_title"
-            android:textColor="@color/browser_header_text"
             android:textSize="18sp"
             android:textStyle="bold" />
 
-        <!-- ADB powers warning -->
+        <!-- ADB powers warning: the app's amber (capture-banner expired) with
+             white text, the established warning vocabulary -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:layout_marginStart="12dp"
             android:layout_marginEnd="12dp"
-            app:cardBackgroundColor="@color/browser_warn_bg"
+            app:cardBackgroundColor="@color/warning_amber"
             app:cardCornerRadius="12dp"
             app:contentPadding="12dp">
 
@@ -46,7 +46,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="@string/browser_warn_title"
-                    android:textColor="@color/browser_warn_text"
+                    android:textColor="@color/warning_on_amber"
                     android:textStyle="bold" />
 
                 <TextView
@@ -54,7 +54,7 @@
                     android:layout_height="wrap_content"
                     android:paddingTop="4dp"
                     android:text="@string/browser_warn_body"
-                    android:textColor="@color/browser_warn_text" />
+                    android:textColor="@color/warning_on_amber" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -65,11 +65,8 @@
             android:layout_marginTop="12dp"
             android:layout_marginStart="12dp"
             android:layout_marginEnd="12dp"
-            app:cardBackgroundColor="@color/browser_card_bg"
             app:cardCornerRadius="12dp"
-            app:contentPadding="14dp"
-            app:strokeColor="@color/browser_card_stroke"
-            app:strokeWidth="1dp">
+            app:contentPadding="14dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -87,13 +84,8 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:background="@color/browser_card_bg"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
-                    android:paddingTop="3dp"
-                    android:paddingBottom="3dp"
                     android:text="@string/browser_state_unsupported"
-                    android:textColor="@color/browser_dim_text"
+                    android:textColor="?android:attr/textColorSecondary"
                     android:textSize="12sp" />
 
                 <EditText
@@ -127,9 +119,12 @@
 
                     <Button
                         android:id="@+id/browser_pair_btn"
-                        style="@style/Widget.AppCompat.Button.Colored"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:minWidth="0dp"
+                        android:minHeight="48dp"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
                         android:text="@string/browser_pair_btn" />
 
                     <Button
@@ -137,20 +132,29 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
+                        android:minWidth="0dp"
+                        android:minHeight="48dp"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
                         android:text="@string/browser_connect_btn" />
 
                     <Button
                         android:id="@+id/browser_disconnect_btn"
+                        style="@style/Widget.AppCompat.Button.Borderless"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
+                        android:minWidth="0dp"
+                        android:minHeight="48dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
                         android:text="@string/browser_disconnect_btn" />
 
                 </LinearLayout>
 
                 <Button
                     android:id="@+id/browser_forget_btn"
-                    style="@style/Widget.AppCompat.Button.Borderless.Colored"
+                    style="@style/Widget.AppCompat.Button.Borderless"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
@@ -161,7 +165,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:textColor="@color/browser_warn_text"
+                    android:textColor="?attr/colorError"
                     android:textIsSelectable="false"
                     android:visibility="gone" />
 
@@ -170,7 +174,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
                     android:text="@string/browser_hint_pairing"
-                    android:textColor="@color/browser_dim_text"
+                    android:textColor="?android:attr/textColorSecondary"
                     android:textSize="12sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -182,11 +186,8 @@
             android:layout_marginTop="12dp"
             android:layout_marginStart="12dp"
             android:layout_marginEnd="12dp"
-            app:cardBackgroundColor="@color/browser_card_bg"
             app:cardCornerRadius="12dp"
-            app:contentPadding="14dp"
-            app:strokeColor="@color/browser_card_stroke"
-            app:strokeWidth="1dp">
+            app:contentPadding="14dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -219,7 +220,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="@string/browser_tabs_empty"
-                    android:textColor="@color/browser_dim_text"
+                    android:textColor="?android:attr/textColorSecondary"
                     android:textSize="13sp" />
 
                 <LinearLayout
@@ -233,7 +234,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:text="@string/browser_tabs_hint"
-                    android:textColor="@color/browser_dim_text"
+                    android:textColor="?android:attr/textColorSecondary"
                     android:textSize="12sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -245,11 +246,8 @@
             android:layout_marginTop="12dp"
             android:layout_marginStart="12dp"
             android:layout_marginEnd="12dp"
-            app:cardBackgroundColor="@color/browser_card_bg"
             app:cardCornerRadius="12dp"
-            app:contentPadding="14dp"
-            app:strokeColor="@color/browser_card_stroke"
-            app:strokeWidth="1dp">
+            app:contentPadding="14dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -264,7 +262,6 @@
 
                 <Button
                     android:id="@+id/browser_open_chrome"
-                    style="@style/Widget.AppCompat.Button.Colored"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
@@ -274,7 +271,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="@string/browser_open_chrome_hint"
-                    android:textColor="@color/browser_dim_text"
+                    android:textColor="?android:attr/textColorSecondary"
                     android:textSize="12sp" />
 
                 <TextView
@@ -282,7 +279,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
                     android:text="@string/browser_extras_note"
-                    android:textColor="@color/browser_dim_text"
+                    android:textColor="?android:attr/textColorSecondary"
                     android:textSize="12sp" />
 
                 <LinearLayout
@@ -307,11 +304,8 @@
             android:layout_marginTop="12dp"
             android:layout_marginStart="12dp"
             android:layout_marginEnd="12dp"
-            app:cardBackgroundColor="@color/browser_card_bg"
             app:cardCornerRadius="12dp"
-            app:contentPadding="14dp"
-            app:strokeColor="@color/browser_card_stroke"
-            app:strokeWidth="1dp">
+            app:contentPadding="14dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -330,12 +324,11 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:text="@string/browser_result_none"
-                    android:textColor="@color/browser_dim_text"
+                    android:textColor="?android:attr/textColorSecondary"
                     android:textSize="13sp" />
 
                 <Button
                     android:id="@+id/browser_share_btn"
-                    style="@style/Widget.AppCompat.Button.Colored"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
@@ -346,7 +339,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:text="@string/browser_share_hint"
-                    android:textColor="@color/browser_dim_text"
+                    android:textColor="?android:attr/textColorSecondary"
                     android:textSize="12sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -358,7 +351,7 @@
             android:paddingEnd="12dp"
             android:paddingTop="12dp"
             android:text="@string/browser_footnote"
-            android:textColor="@color/browser_dim_text"
+            android:textColor="?android:attr/textColorSecondary"
             android:textSize="12sp" />
     </LinearLayout>
 </ScrollView>

@@ -668,7 +668,7 @@ class MainActivity : AppCompatActivity() {
                 when {
                     active -> R.color.capture_banner_bg
                     held.shared -> R.color.capture_banner_done
-                    else -> R.color.capture_banner_expired
+                    else -> R.color.warning_amber
                 }
             )
         )

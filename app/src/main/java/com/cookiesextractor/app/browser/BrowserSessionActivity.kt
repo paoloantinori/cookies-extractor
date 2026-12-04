@@ -1,6 +1,7 @@
 package com.cookiesextractor.app.browser
 
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -20,6 +21,7 @@ import android.provider.Settings
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationManagerCompat
 import com.cookiesextractor.app.R
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.cookiesextractor.app.ShareTemplateRepository
 import com.cookiesextractor.app.localadb.LocalAdbConnector
@@ -59,6 +61,12 @@ class BrowserSessionActivity : AppCompatActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
+
+    /** Resolved once for the whole instance: tab rows read the theme's
+     *  secondary text color on every render, and the resolution is constant. */
+    private val dimTextColor by lazy {
+        MaterialColors.getColor(window.decorView, android.R.attr.textColorSecondary)
+    }
 
     /** Bumped in onStop: background results carrying an older epoch land in
      *  a torn-down session and are dropped instead of touching the UI. */
@@ -456,18 +464,25 @@ class BrowserSessionActivity : AppCompatActivity() {
             textSize = 14f
             if (isSelected) {
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setBackgroundColor(getColor(R.color.browser_row_selected_bg))
+                // the one browser-screen tint: the capture-banner teal at a
+                // higher alpha in the dark theme, derived from the single hue
+                val night =
+                    (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                        android.content.res.Configuration.UI_MODE_NIGHT_YES
+                val alpha = if (night) 0x4D else 0x33
+                val base = getColor(R.color.capture_banner_bg)
+                setBackgroundColor(Color.argb(alpha, Color.red(base), Color.green(base), Color.blue(base)))
             }
         }
         row.addView(title)
         row.addView(TextView(this).apply {
             text = tab.url
             textSize = 12f
-            // plain color resource, NOT a Material attr: the app theme is the
-            // legacy MaterialComponents family (not Material3), which does not
-            // define colorOnSurfaceVariant, and attr resolution crashed here on
-            // device (every tabs render killed the process)
-            setTextColor(getColor(R.color.browser_dim_text))
+            // theme attr via MaterialColors, NOT colorOnSurfaceVariant: the app
+            // theme is the legacy MaterialComponents family (not Material3),
+            // which does not define that attr, and raw attr resolution crashed
+            // here on device (every tabs render killed the process)
+            setTextColor(dimTextColor)
         })
         val reason = when (val e = tab.extractability) {
             is Extractability.NotExtractable -> reasonText(e.reason)
@@ -477,7 +492,7 @@ class BrowserSessionActivity : AppCompatActivity() {
             row.addView(TextView(this).apply {
                 text = getString(R.string.browser_not_extractable_fmt, reason)
                 textSize = 11.5f
-                setTextColor(getColor(R.color.browser_dim_text))
+                setTextColor(dimTextColor)
             })
         }
         if (tab.extractability is Extractability.Extractable) {
