@@ -5,7 +5,7 @@ import org.junit.Test
 
 /**
  * COK-48.3 unit 4b: the adbd key-hash parser over the observed service-name
- * shape (phone measurement 2026-11-09: adb-b51d20e6-XDR829). Each malformed
+ * shape (phone measurement 2026-11-09: adb-4d2e6ab1-PixelF). Each malformed
  * shape maps to its own typed cause: the debug adapter surfaces the cause in
  * the failure line, so distinct causes are behavior.
  */
@@ -14,8 +14,8 @@ class AdbMdnsNamesTest {
     @Test
     fun observedConnectNameYieldsTheAdbdKeyHash() {
         assertEquals(
-            AdbMdnsNameResult.KeyHash("b51d20e6"),
-            AdbMdnsNames.parseKeyHash("adb-b51d20e6-XDR829", AdbMdnsNames.CONNECT_SERVICE_TYPE),
+            AdbMdnsNameResult.KeyHash("4d2e6ab1"),
+            AdbMdnsNames.parseKeyHash("adb-4d2e6ab1-PixelF", AdbMdnsNames.CONNECT_SERVICE_TYPE),
         )
     }
 
@@ -30,16 +30,16 @@ class AdbMdnsNamesTest {
     @Test
     fun uppercaseHashNormalizesToLowercase() {
         assertEquals(
-            AdbMdnsNameResult.KeyHash("b51d20e6"),
-            AdbMdnsNames.parseKeyHash("adb-B51D20E6-XDR829", AdbMdnsNames.CONNECT_SERVICE_TYPE),
+            AdbMdnsNameResult.KeyHash("4d2e6ab1"),
+            AdbMdnsNames.parseKeyHash("adb-4D2E6AB1-PixelF", AdbMdnsNames.CONNECT_SERVICE_TYPE),
         )
     }
 
     @Test
     fun nsdDottedServiceTypeIsAccepted() {
         assertEquals(
-            AdbMdnsNameResult.KeyHash("b51d20e6"),
-            AdbMdnsNames.parseKeyHash("adb-b51d20e6-XDR829", "_adb-tls-connect._tcp."),
+            AdbMdnsNameResult.KeyHash("4d2e6ab1"),
+            AdbMdnsNames.parseKeyHash("adb-4d2e6ab1-PixelF", "_adb-tls-connect._tcp."),
         )
     }
 
@@ -49,8 +49,8 @@ class AdbMdnsNamesTest {
         // dot (device round 2026-11-09: "._adb-tls-connect._tcp"); rejecting it
         // failed the engine's first connect under hash pinning
         assertEquals(
-            AdbMdnsNameResult.KeyHash("b51d20e6"),
-            AdbMdnsNames.parseKeyHash("adb-b51d20e6-XDR829", "._adb-tls-connect._tcp"),
+            AdbMdnsNameResult.KeyHash("4d2e6ab1"),
+            AdbMdnsNames.parseKeyHash("adb-4d2e6ab1-PixelF", "._adb-tls-connect._tcp"),
         )
     }
 
@@ -58,7 +58,7 @@ class AdbMdnsNamesTest {
     fun foreignServiceTypeIsRejected() {
         assertEquals(
             AdbMdnsNameRejection.WrongServiceType("_http._tcp"),
-            malformedReason("adb-b51d20e6-XDR829", "_http._tcp"),
+            malformedReason("adb-4d2e6ab1-PixelF", "_http._tcp"),
         )
     }
 
@@ -71,7 +71,7 @@ class AdbMdnsNamesTest {
     fun missingAdbPrefixIsRejected() {
         assertEquals(
             AdbMdnsNameRejection.NotAdbPrefixed,
-            malformedReason("b51d20e6-XDR829", AdbMdnsNames.CONNECT_SERVICE_TYPE),
+            malformedReason("4d2e6ab1-PixelF", AdbMdnsNames.CONNECT_SERVICE_TYPE),
         )
     }
 
@@ -80,7 +80,7 @@ class AdbMdnsNamesTest {
         // adbd advertises lowercase only; the prefix match stays case-sensitive
         assertEquals(
             AdbMdnsNameRejection.NotAdbPrefixed,
-            malformedReason("ADB-b51d20e6-XDR829", AdbMdnsNames.CONNECT_SERVICE_TYPE),
+            malformedReason("ADB-4d2e6ab1-PixelF", AdbMdnsNames.CONNECT_SERVICE_TYPE),
         )
     }
 
@@ -96,8 +96,8 @@ class AdbMdnsNamesTest {
     @Test
     fun wrongHashLengthIsRejected() {
         assertEquals(
-            AdbMdnsNameRejection.WrongHashLength("b51d20e"),
-            malformedReason("adb-b51d20e-XDR829", AdbMdnsNames.CONNECT_SERVICE_TYPE),
+            AdbMdnsNameRejection.WrongHashLength("4d2e6ab"),
+            malformedReason("adb-4d2e6ab-PixelF", AdbMdnsNames.CONNECT_SERVICE_TYPE),
         )
     }
 
@@ -105,15 +105,15 @@ class AdbMdnsNamesTest {
     fun emptyHashSegmentIsRejectedAsWrongLength() {
         assertEquals(
             AdbMdnsNameRejection.WrongHashLength(""),
-            malformedReason("adb--XDR829", AdbMdnsNames.CONNECT_SERVICE_TYPE),
+            malformedReason("adb--PixelF", AdbMdnsNames.CONNECT_SERVICE_TYPE),
         )
     }
 
     @Test
     fun nonHexHashIsRejected() {
         assertEquals(
-            AdbMdnsNameRejection.NotHex("b51d20eX"),
-            malformedReason("adb-b51d20eX-XDR829", AdbMdnsNames.CONNECT_SERVICE_TYPE),
+            AdbMdnsNameRejection.NotHex("4d2e6abX"),
+            malformedReason("adb-4d2e6abX-PixelF", AdbMdnsNames.CONNECT_SERVICE_TYPE),
         )
     }
 

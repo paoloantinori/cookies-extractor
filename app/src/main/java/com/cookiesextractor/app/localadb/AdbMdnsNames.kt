@@ -3,7 +3,7 @@ package com.cookiesextractor.app.localadb
 /**
  * COK-48.3 unit 4b: the adbd wireless GUID out of an Android wireless-debugging
  * mDNS service name. adbd advertises `adb-<guid>-<model>` (measured on the phone
- * 2026-11-09: `adb-b51d20e6-XDR829._adb-tls-connect._tcp`): the middle segment
+ * 2026-11-09: `adb-4d2e6ab1-PixelF._adb-tls-connect._tcp`): the middle segment
  * is exactly 8 hex characters and is the persisted `persist.adb.wifi.guid`
  * (checked on the phone 2026-11-22): a random device id, NOT a key hash. It is
  * a display label and a nameability guard only; the peer pin is the connect

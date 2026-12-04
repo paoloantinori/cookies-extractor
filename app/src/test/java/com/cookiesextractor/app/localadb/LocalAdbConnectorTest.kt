@@ -43,7 +43,7 @@ class LocalAdbConnectorTest {
     fun connectPinWriteFailureClosesTransportAndReportsStorage() {
         val transport = FakeTransport().apply {
             connectAutoResult = true
-            peerIdAfterConnect = "b51d20e6"
+            peerIdAfterConnect = "4d2e6ab1"
         }
         val store = FakeStore().apply {
             stored = LocalAdbIdentity(ByteArray(0), "")
