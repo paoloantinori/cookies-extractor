@@ -108,7 +108,7 @@
     <string name="browser_state_connecting">Connecting…</string>
     <string name="browser_state_connected_fmt">Connected · peer %1$s</string>
     <string name="browser_state_disconnected">Disconnected</string>
-    <string name="browser_state_unsupported">Not available in this build</string>
+    <string name="browser_state_engine_unavailable">Connection engine unavailable</string>
     <string name="browser_card_tabs">Chrome tabs</string>
     <string name="browser_tabs_refresh">Refresh</string>
     <string name="browser_tabs_empty">No tabs listed: tap Refresh after connecting.</string>

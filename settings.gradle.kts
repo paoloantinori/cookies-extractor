@@ -9,18 +9,6 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        // COK-48.7: instrumented local build of the fork (publishToMavenLocal from
-        // ~/data/repo/personal/libadb-android-bc), so the packet trace rides the
-        // dependency. Scoped exclusively to its group: the fork exists ONLY in
-        // mavenLocal (its coordinates match the upstream release, so no remote
-        // repository can serve it), and an unscoped mavenLocal() would let stale
-        // local copies shadow google/mavenCentral for every other dependency.
-        exclusiveContent {
-            forRepository { mavenLocal() }
-            filter {
-                includeGroup("io.github.muntashirakon")
-            }
-        }
         google()
         mavenCentral()
     }
@@ -28,3 +16,9 @@ dependencyResolutionManagement {
 
 rootProject.name = "Cookie Extractor"
 include(":app")
+
+// COK-56: the libadb the Chrome mode drives is vendored into this repository
+// (provenance and licenses in third_party/libadb/README.md), so every build,
+// F-Droid's included, compiles it from source instead of resolving it from a
+// local Maven repository only the development machine had.
+include(":third_party:libadb")

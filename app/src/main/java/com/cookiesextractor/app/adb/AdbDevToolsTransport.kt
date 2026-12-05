@@ -1,4 +1,4 @@
-package com.cookiesextractor.app.spike
+package com.cookiesextractor.app.adb
 
 import com.cookiesextractor.app.cdp.CdpClient
 import com.cookiesextractor.app.cdp.CdpRawStream
@@ -7,10 +7,10 @@ import java.io.InputStream
 import java.io.OutputStream
 
 /**
- * COK-48.3 unit 4a: the production [CdpClient] bound to the spike's libadb fork.
- * Debug source set because the instrumented fork resolves only from mavenLocal;
- * it promotes to main with the release-shipping task. Adds no logic of its own:
- * a [CdpRawStream] over [AdbStream] plus the factory the controller stack uses.
+ * COK-48.3 unit 4a: the production [CdpClient] bound to the vendored libadb
+ * (third_party/libadb since COK-56; it rode a mavenLocal-only artifact in the
+ * debug source set before that). Adds no logic of its own: a [CdpRawStream]
+ * over [AdbStream] plus the factory the controller stack uses.
  */
 object AdbDevToolsTransport {
 
@@ -27,7 +27,7 @@ object AdbDevToolsTransport {
     )
 
     /** One fresh DevTools stream per exchange, via the manager's socket selection. */
-    fun client(manager: SpikeAdbManager): CdpClient =
+    fun client(manager: AdbStackManager): CdpClient =
         CdpClient({ AdbRawStream(manager.openDevToolsStream()) }, deviceConfig)
 }
 

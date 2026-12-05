@@ -1,4 +1,4 @@
-package com.cookiesextractor.app.spike
+package com.cookiesextractor.app.adb
 
 import android.content.Context
 import android.net.nsd.NsdManager
@@ -13,9 +13,8 @@ import java.util.concurrent.TimeUnit
  * Deliberately thin: this class only talks the Android system service; every
  * name-shape and type decision lives in the pure
  * com.cookiesextractor.app.localadb.AdbMdnsNames (main source set), which is
- * also why this wrapper carries no unit tests (the debug source set has no
- * unit-test convention here). Debug source set: no fork dependency, but nothing
- * for it to do in a release build before COK-48.5.
+ * also why this wrapper carries no unit tests (it would only test Android's
+ * own NsdManager plumbing).
  */
 class AdbMdnsDiscoverer(private val context: Context) {
 

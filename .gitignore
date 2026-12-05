@@ -21,3 +21,5 @@ __pycache__/
 /.claude/
 /.playwright-mcp/
 /.audit/
+# vendored modules build outputs (COK-56)
+third_party/*/build/

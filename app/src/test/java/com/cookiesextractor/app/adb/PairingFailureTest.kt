@@ -1,4 +1,4 @@
-package com.cookiesextractor.app.spike
+package com.cookiesextractor.app.adb
 
 import com.cookiesextractor.app.localadb.PairingCodeRejectedException
 import com.cookiesextractor.app.localadb.PairingUnreachableException

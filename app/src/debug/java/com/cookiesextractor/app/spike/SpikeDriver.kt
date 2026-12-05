@@ -1,5 +1,8 @@
 package com.cookiesextractor.app.spike
 
+import com.cookiesextractor.app.adb.AdbDevToolsTransport
+import com.cookiesextractor.app.adb.AdbStackManager
+import com.cookiesextractor.app.adb.LibadbEngineTransport
 import com.cookiesextractor.app.browser.BrowserCookieExporter
 import com.cookiesextractor.app.browser.BrowserScreen
 import com.cookiesextractor.app.browser.reportUrl
@@ -369,7 +372,7 @@ object SpikeDriver {
         val forwardName = "cok48_cdp_probe"
         val stream = ops.manager.openStream("reverse:localabstract:$forwardName")
         stream.openOutputStream().use { out ->
-            out.write("localabstract:${SpikeOps.DEVTOOLS_SOCKETS.first()}".toByteArray(Charsets.UTF_8))
+            out.write("localabstract:${AdbStackManager.DEVTOOLS_SOCKETS.first()}".toByteArray(Charsets.UTF_8))
         }
         // adbd replies "OKAY" and keeps the stream open: read exactly the 4-byte
         // status instead of waiting for EOF (which never comes)
@@ -474,7 +477,7 @@ object SpikeDriver {
      *  the answer decides whether pairing can leave the design. Structure only:
      *  /json/version carries no page or cookie data. */
     private fun directSocketProbe(): String =
-        SpikeOps.DEVTOOLS_SOCKETS.joinToString(" | ") { name ->
+        AdbStackManager.DEVTOOLS_SOCKETS.joinToString(" | ") { name ->
             var sock: android.net.LocalSocket? = null
             try {
                 sock = android.net.LocalSocket()

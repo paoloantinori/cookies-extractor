@@ -1,4 +1,4 @@
-package com.cookiesextractor.app.spike
+package com.cookiesextractor.app.adb
 
 import android.content.Context
 import com.cookiesextractor.app.localadb.AdbMdnsNameResult
@@ -12,12 +12,12 @@ import com.cookiesextractor.app.localadb.PairingCodeRejectedException
 import com.cookiesextractor.app.localadb.PairingUnreachableException
 
 /**
- * COK-48.2 debug adapter: binds the engine's transport and identity-store
- * boundaries to the libadb stack the spike proved (SpikeAdbManager). Debug source
- * set on purpose: the instrumented fork resolves only from mavenLocal, so the
- * release variant must not see it. The identity store is the manager's sealed
- * deposit: the manager generates and uses the key internally, the engine reads
- * presence/corruption semantics and owns the pin column.
+ * COK-48.2 adapter: binds the engine's transport and identity-store
+ * boundaries to the libadb stack the spike proved (AdbStackManager). Main
+ * source set since COK-56 (vendored library; it rode a mavenLocal-only
+ * artifact in the debug source set before that). The identity store is the
+ * manager's sealed deposit: the manager generates and uses the key internally,
+ * the engine reads presence/corruption semantics and owns the pin column.
  *
  * COK-49: the peer id (the pinned value) is the SHA-256 of the peer TLS
  * certificate's SPKI, captured by the fork at the handshake the connection
@@ -45,7 +45,7 @@ fun pairingFailureOf(detail: String): Exception = when {
 
 class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
 
-    private val manager = SpikeAdbManager.get(context)
+    private val manager = AdbStackManager.get(context)
     private val deposit = manager.identityDeposit()
     private val discoverer = AdbMdnsDiscoverer(context)
 
@@ -126,6 +126,20 @@ class LibadbEngineTransport(private val context: Context) : LocalAdbTransport {
         }.getOrDefault(emptySet())
         if (host !in own) throw IllegalStateException("advertisement host is not this device")
     }
+
+    /** The complete wiring for BrowserTransportProvider, kept here so the
+     *  adapter owns every binding between the engine boundaries and the
+     *  libadb stack (this is what the debug installer did before COK-56). */
+    fun asFactory(): com.cookiesextractor.app.browser.BrowserTransportProvider.Factory =
+        object : com.cookiesextractor.app.browser.BrowserTransportProvider.Factory {
+            override fun transport(): LocalAdbTransport = this@LibadbEngineTransport
+
+            override fun identityStore(): LocalAdbIdentityStore =
+                this@LibadbEngineTransport.identityStore()
+
+            override fun newClient(): com.cookiesextractor.app.cdp.CdpClient =
+                AdbDevToolsTransport.client(manager)
+        }
 
     fun identityStore(): LocalAdbIdentityStore = object : LocalAdbIdentityStore {
         // the real sealed deposit: presence AND corruption surface to the engine

@@ -1,4 +1,4 @@
-package com.cookiesextractor.app.spike
+package com.cookiesextractor.app.adb
 
 import android.content.Context
 import android.os.Build
@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit
  * pre-COK-49 cleartext PKCS8+PEM files under files/spike-adb are migrated on first
  * load and deleted once the sealed copy exists. Pairing codes are never persisted.
  */
-class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
+class AdbStackManager(context: Context) : AbsAdbConnectionManager() {
 
     private val legacyDir = File(context.filesDir, "spike-adb")
     private val legacyKeyFile = File(legacyDir, "adb_key.pk8")
@@ -145,7 +145,7 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
      * channel in order and names them all when none answers. */
     fun openDevToolsStream(): AdbStream {
         var last: Exception? = null
-        for (socket in SpikeOps.DEVTOOLS_SOCKETS) {
+        for (socket in DEVTOOLS_SOCKETS) {
             try {
                 return openStream("localabstract:$socket")
             } catch (e: Exception) {
@@ -153,7 +153,7 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
             }
         }
         throw IllegalStateException(
-            "no devtools socket among ${SpikeOps.DEVTOOLS_SOCKETS}: ${last?.javaClass?.simpleName}",
+            "no devtools socket among ${DEVTOOLS_SOCKETS}: ${last?.javaClass?.simpleName}",
         )
     }
 
@@ -249,12 +249,21 @@ class SpikeAdbManager(context: Context) : AbsAdbConnectionManager() {
     }
 
     companion object {
-        @Volatile
-        private var instance: SpikeAdbManager? = null
+        /** Chrome's DevTools localabstract channels, stable first: the one
+         *  owner of the candidate list (the spike's driver reads it from
+         *  here since the manager moved to the main source set). */
+        val DEVTOOLS_SOCKETS = listOf(
+            "chrome_devtools_remote",
+            "chrome_beta_devtools_remote",
+            "chrome_devtools_remote_dev",
+        )
 
-        fun get(context: Context): SpikeAdbManager =
+        @Volatile
+        private var instance: AdbStackManager? = null
+
+        fun get(context: Context): AdbStackManager =
             instance ?: synchronized(this) {
-                instance ?: SpikeAdbManager(context.applicationContext).also { instance = it }
+                instance ?: AdbStackManager(context.applicationContext).also { instance = it }
             }
     }
 }

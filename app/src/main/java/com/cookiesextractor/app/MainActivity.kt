@@ -154,14 +154,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // COK-48.5: the debug adapter for the Chrome mode registers at process
-        // start; release sees no installer class and the provider stays null
-        if (BuildConfig.DEBUG) {
-            // off the main thread: the debug adapter builds the ADB identity
-            // (first launch ever: a 2048-bit RSA keygen); the browser screen
-            // re-calls the idempotent install before it needs the factory
-            Thread { BrowserTransportProvider.ensureInstalled(this) }.start()
-        }
+        // COK-48.5, all builds since COK-56: the Chrome-mode engine registers at
+        // process start. Off the main thread because the first launch ever pays
+        // the ADB identity build (a 2048-bit RSA keygen); the browser screen and
+        // the pairing service re-call the idempotent install before they need
+        // the factory
+        Thread { BrowserTransportProvider.ensureInstalled(this) }.start()
         setContentView(R.layout.activity_main)
 
         webView = findViewById(R.id.webview)

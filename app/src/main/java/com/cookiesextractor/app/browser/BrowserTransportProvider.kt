@@ -1,25 +1,28 @@
 package com.cookiesextractor.app.browser
 
 import android.content.Context
+import android.util.Log
+import com.cookiesextractor.app.adb.LibadbEngineTransport
 import com.cookiesextractor.app.cdp.CdpClient
 import com.cookiesextractor.app.localadb.LocalAdbIdentityStore
 import com.cookiesextractor.app.localadb.LocalAdbTransport
 
 /**
- * The seam that keeps main free of the debug-only libadb fork: main consumes a
- * [Factory] through this provider; the debug source set installs one at app
- * start ([ensureInstalled], reflection into BrowserTransportInstaller). In a
- * release build no installer class exists, [factory] stays null, and the
- * browser screen renders fully with every action disabled (the app stays
- * usable without wireless debugging). Nothing here logs and nothing here is
- * reachable from any intent or network surface: MainActivity's onCreate and
- * the pairing service call the installer, and only explicit user actions in
- * BrowserSessionActivity and PairingService consume the factory.
+ * Holder of the Chrome-mode engine handle. The vendored libadb stack (since
+ * COK-56 a first-party module; it rode a mavenLocal-only artifact behind
+ * reflection before that) is wired by [LibadbEngineTransport.asFactory];
+ * MainActivity installs it once per process on a background thread, and the
+ * screen and the pairing service re-call the idempotent [ensureInstalled]
+ * before they need it. The [Factory] interface stays because the unit tests
+ * inject a stub through it. Nothing here logs values and nothing here is
+ * reachable from any intent or network surface: only explicit user actions
+ * in BrowserSessionActivity and PairingService consume the factory.
  */
 object BrowserTransportProvider {
 
-    /** What the debug adapter hands over: transport, identity store and a
-     *  CdpClient factory, all backed by the same spike-proven stack. */
+    /** What the adapter hands over: transport, identity store and a CdpClient
+     *  factory. The store rides the interface (not the transport type)
+     *  because LocalAdbTransport models the wire operations only. */
     interface Factory {
         fun transport(): LocalAdbTransport
 
@@ -31,33 +34,27 @@ object BrowserTransportProvider {
 
     @Volatile var factory: Factory? = null
 
-    private var tried = false
-
     /**
-     * Idempotent and cheap after the first attempt: installs the debug adapter
-     * once per process (or fails once). The class name is resolved reflectively
-     * because main cannot reference the debug source set; a missing class
-     * (release build, or a debug build without the fork) leaves the factory
-     * null and is not an error. Synchronized so the main-thread early hook and
-     * the screen's own call cannot race a half-built adapter.
+     * Idempotent while installed: returns immediately once the factory is
+     * set. A failed initialization is NOT latched: the next user-visible
+     * entry (screen open, pairing attempt) retries, because the only failure
+     * modes are transient (Keystore sealed before first unlock) or permanent
+     * and cheap to re-hit. Synchronized so concurrent callers cannot race a
+     * half-built adapter. An initialization failure is logged (class of the
+     * cause only) and leaves the factory null: the screen degrades to its
+     * typed engine-unavailable state instead of breaking the launch.
      */
     @Synchronized
     fun ensureInstalled(context: Context) {
-        if (factory != null || tried) return
-        tried = true
+        if (factory != null) return
         try {
-            Class.forName("com.cookiesextractor.app.browser.BrowserTransportInstaller")
-                .getDeclaredMethod("install", Context::class.java)
-                .invoke(null, context.applicationContext)
-        } catch (e: ReflectiveOperationException) {
-            // no adapter in this variant: the screen renders the typed
-            // unsupported state, nothing crashes
-        } catch (e: RuntimeException) {
-            // an adapter that cannot start (missing fork artifact) degrades to
-            // the same unsupported state instead of breaking the launch
+            factory = LibadbEngineTransport(context.applicationContext).asFactory()
+        } catch (e: Exception) {
+            Log.w(TAG, "engine init failed: ${e.javaClass.simpleName}")
         } catch (e: LinkageError) {
-            // a broken fork artifact surfaces as NoClassDefFoundError or
-            // VerifyError from the class load itself, outside invoke's wrap
+            Log.w(TAG, "engine init failed: ${e.javaClass.simpleName}")
         }
     }
+
+    private const val TAG = "BrowserTransport"
 }

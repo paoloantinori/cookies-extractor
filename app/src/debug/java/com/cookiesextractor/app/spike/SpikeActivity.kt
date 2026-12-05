@@ -1,5 +1,6 @@
 package com.cookiesextractor.app.spike
 
+import com.cookiesextractor.app.adb.AdbStackManager
 import android.os.Bundle
 import android.text.InputType
 import android.widget.Button
@@ -105,7 +106,7 @@ class SpikeActivity : AppCompatActivity() {
         }
     }
 
-    private fun manager() = SpikeAdbManager.get(this)
+    private fun manager() = AdbStackManager.get(this)
 
     private fun ops(): SpikeOps = SpikeOps(this)
 

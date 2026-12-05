@@ -59,7 +59,7 @@ Take the CookieManager output string and build a share intent:
 * Extra text payload: `"Here are the extracted session cookies:\n\n[COOKIE_STRING]"`
 * Wrap in `Intent.createChooser()` to invoke the native share sheet.
 
-### 4.6. Chrome Mode (experimental; debug builds today)
+### 4.6. Chrome Mode (experimental)
 An opt-in screen for sites whose login the in-app WebView cannot complete, passkey-only sign-ins above all. The user signs in inside the real Chrome app, so credential support (passkeys included) is Chrome's; this app reads the resulting cookies and asserts no credentials itself.
 
 * **Transport:** local ADB over Android's wireless debugging. One-time pairing: the app opens the wireless debugging settings and takes the 6-digit code from a reply to its own notification (the system closes the pairing dialog the moment its screen is paused, so the user stays in Settings); the pairing port is discovered automatically and a manual port-and-code entry remains as a fallback. The first connection after pairing pins the device's TLS certificate, a different certificate is refused from then on, and only this phone's own address is ever dialed.
@@ -68,7 +68,7 @@ An opt-in screen for sites whose login the in-app WebView cannot complete, passk
 * **Safety refusals (fail loudly, never filter silently):** partitioned cookies, over-broad public-suffix domains, cookies deliverable to none of the authorized URLs, or two distinct cookies collapsing onto one name-and-domain pair each refuse the whole extraction, because the version-2 share cannot represent them without loss.
 * **Sharing:** the Android share sheet through the user's stored share template, rendered with the Chrome page's URL and title. Nothing leaves the phone until the user picks a share target.
 * **Isolation:** the main screen's Clear session entry wipes only the app's WebView storage and never touches the Chrome profile.
-* **Availability:** the ADB transport ships only in debug builds. A release build renders the screen with every action disabled and a typed not-available state.
+* **Availability:** the ADB stack is vendored in the repository (third_party/libadb) and ships in every build; only a failed engine initialization renders the screen disabled with a typed engine-unavailable state.
 
 ## 5. Security & Permissions
 * **Internet permission:** `<uses-permission android:name="android.permission.INTERNET" />` in `AndroidManifest.xml`.

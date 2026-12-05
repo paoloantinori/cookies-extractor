@@ -112,8 +112,8 @@ class PairingService : Service() {
             val factory = BrowserTransportProvider.factory
             handler.post {
                 if (factory == null) {
-                    // no transport in this build: the screen's own typed state
-                    showNotice(PairingNotice.Failed(getString(R.string.browser_state_unsupported)))
+                    // engine failed to initialize: the screen's own typed state
+                    showNotice(PairingNotice.Failed(getString(R.string.browser_state_engine_unavailable)))
                     finish()
                     return@post
                 }

@@ -113,6 +113,6 @@ README.</p>
 <p>The read covers the chosen page plus exactly the extra sites you ticked, for that one extraction and nothing else. The cookies come from Chrome's shared profile, so sessions you were already signed into are included. Some reads are refused on purpose: partitioned cookies, and two distinct cookies that collapse onto the same name and domain, cannot be represented in the version-2 share, so the app refuses the extraction instead of shipping an incomplete result.</p>
 <p>If the phone's wireless debugging restarts with a new certificate, the app says this is not the pinned device: pair again the same way, it takes about a minute.</p>
 <p>The share uses your saved template with the Chrome page's address and title. The connection lives only while this screen is open; leaving it closes the connection and discards the result. <strong>Clear session</strong> in the main screen wipes only the app's internal browser and never touches Chrome.</p>
-<p class="note">Full function needs the debug build today. A release build opens the same screen with a notice that the mode is not available in that build.</p>
+<p class="note">If the connection engine ever fails to start, the screen opens with every action disabled and a notice saying so.</p>
 </body>
 </html>

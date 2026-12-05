@@ -1,5 +1,6 @@
 package com.cookiesextractor.app.spike
 
+import com.cookiesextractor.app.adb.AdbStackManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -15,7 +16,7 @@ import org.json.JSONObject
  */
 class SpikeOps(private val context: Context) {
 
-    val manager: SpikeAdbManager = SpikeAdbManager.get(context)
+    val manager: AdbStackManager = AdbStackManager.get(context)
 
     fun openDevTools(): io.github.muntashirakon.adb.AdbStream = manager.openDevToolsStream()
 
@@ -204,11 +205,4 @@ class SpikeOps(private val context: Context) {
             }
         }
 
-    companion object {
-        val DEVTOOLS_SOCKETS = listOf(
-            "chrome_devtools_remote",
-            "chrome_beta_devtools_remote",
-            "chrome_devtools_remote_dev",
-        )
-    }
 }

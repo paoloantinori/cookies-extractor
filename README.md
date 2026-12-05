@@ -65,7 +65,7 @@ exactly like in a normal browser, then tap one button to pull the session cookie
   session is found; a toast says so.
 - **Session monitor** (overflow menu): polls a state document on your gateway and raises a
   native notification when a service's login expires (see the dedicated section).
-- **Chrome mode** (overflow menu, experimental): reads session cookies from the phone's real Chrome after you sign in there by hand, passkeys included, over the local wireless-debugging ADB channel with a one-time 6-digit pairing. The read covers the chosen tab's page plus extra sites you explicitly tick for that one extraction; sharing goes through the same share template and nothing leaves the phone until you pick a share target. Debug builds only for now (see the dedicated section).
+- **Chrome mode** (overflow menu, experimental): reads session cookies from the phone's real Chrome after you sign in there by hand, passkeys included, over the local wireless-debugging ADB channel with a one-time 6-digit pairing. The read covers the chosen tab's page plus extra sites you explicitly tick for that one extraction; sharing goes through the same share template and nothing leaves the phone until you pick a share target (see the dedicated section).
 - **Debug channel** (overflow menu, Developer options): opt-in HTTP endpoint to pilot the app from a laptop
   (see below).
 
@@ -213,7 +213,7 @@ The app reaches Chrome over local ADB through Android's wireless debugging. You 
 
 The extraction is deliberately narrow. You select one http(s) tab, and Chrome internal pages or non-http(s) tabs are listed with the reason they cannot be used. The read covers exactly the selected page plus any extra sites you explicitly tick for that one extraction; the checkboxes start empty, and the WebView extra-domains list is only a suggestion of what to offer. Cookies come from Chrome's shared default profile, so pre-existing sessions are included, while incognito and other profiles are refused. Anything that would make the version-2 share lossy refuses the whole extraction by design: partitioned cookies, cookies that match none of the authorized URLs, over-broad public-suffix domains, or two distinct cookies collapsing onto one name and domain. Sharing goes through the same saved share template with the Chrome page's URL and title, the tab is re-verified before the share, and nothing leaves the phone until you pick a share target. The main screen's Clear session entry never touches Chrome.
 
-The ADB transport ships only in debug builds today; a release build renders the same screen with every action disabled and a typed not-available state. The in-app guide (overflow menu, Guide) carries the phone-facing walkthrough, and `PRD.md` §4.6 records the constraints.
+The ADB stack is vendored in this repository (`third_party/libadb`, with its own provenance and license notes) and ships in every build; if it ever fails to initialize, the screen renders with every action disabled and a typed engine-unavailable state. The in-app guide (overflow menu, Guide) carries the phone-facing walkthrough, and `PRD.md` §4.6 records the constraints.
 
 ## Security note
 Extracted cookies **are** session credentials; anyone holding them can impersonate your

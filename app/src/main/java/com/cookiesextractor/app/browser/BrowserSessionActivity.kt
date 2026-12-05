@@ -245,15 +245,20 @@ class BrowserSessionActivity : AppCompatActivity() {
     /** The connector lives for this activity instance; the listener is
      *  marshalled to the main thread (the engine calls it on the executor). */
     private fun startSession() {
-        // the launch-time install runs on a background thread (debug cold start
-        // pays the ADB identity build); re-attempt here so a fast user cannot
-        // see the unsupported state while the install is still in flight
-        BrowserTransportProvider.ensureInstalled(this)
+        // the launch-time install runs on a background thread; never block
+        // this (main) thread on it: the first-ever launch pays an RSA keygen
+        // inside the install. Render the disabled state and re-check when the
+        // background install has finished.
         val factory = BrowserTransportProvider.factory
         if (factory == null) {
-            // release build (or adapterless debug): fully rendered screen, every
-            // action disabled, nothing crashes (AC: usable without wireless ADB)
             renderUnsupported()
+            Thread {
+                BrowserTransportProvider.ensureInstalled(this)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (BrowserTransportProvider.factory != null) startSession()
+                }
+            }.start()
             return
         }
         val adapter = factory
@@ -275,7 +280,7 @@ class BrowserSessionActivity : AppCompatActivity() {
     }
 
     private fun renderUnsupported() {
-        stateChip.text = getString(R.string.browser_state_unsupported)
+        stateChip.text = getString(R.string.browser_state_engine_unavailable)
         for (button in listOf(pairButton, connectButton, disconnectButton, forgetButton, refreshButton, openChromeButton, extractButton, shareButton)) {
             button.isEnabled = false
         }
@@ -755,7 +760,7 @@ class BrowserSessionActivity : AppCompatActivity() {
     }
 
     private fun screenState(): String = onUi {
-        val chip = engineState()?.let { chipText(it) } ?: getString(R.string.browser_state_unsupported)
+        val chip = engineState()?.let { chipText(it) } ?: getString(R.string.browser_state_engine_unavailable)
         val sel = selected?.let { " sel=${it.targetId.take(8)}" } ?: ""
         val result = lastRead?.let {
             " read=${it.exported.structuredCookieCount}/${it.exported.flatCookieCount}"
